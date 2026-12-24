@@ -837,17 +837,14 @@ void Display::showWeightWithFlowAndTimer(float weight) {
     // Draw weight with custom decimal point - positioned at left middle
     display->setTextSize(3);
     int weightY = 5; // Middle of 32-pixel screen (size 3 text is ~21px tall, so (32-21)/2 ≈ 5)
-    display->setCursor(0, weightY);
-    
-    // Draw negative sign if needed
-    int currentX = 0;
+
+    // The sign gets a fixed 5 px so the digits don't jump when it appears.
+    int currentX = 5;
     if (isNegative) {
-        display->print("-");
-        // Calculate width of "-" in size 3
-        display->getTextBounds("-", 0, 0, &x1, &y1, &w, &h);
-        currentX += w;
+        display->drawFastHLine(0, weightY + 9, 4, SSD1306_WHITE);
+        display->drawFastHLine(0, weightY + 10, 4, SSD1306_WHITE);
     }
-    
+
     // Draw integer part in size 3
     String intStr = String(integerPart);
     display->setCursor(currentX, weightY);
