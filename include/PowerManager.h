@@ -15,6 +15,7 @@ public:
     void begin();
     void update();
     void enterDeepSleep();
+    void sleepNow();
     void setSleepTouchThreshold(uint16_t threshold);
     bool isSleepTouchPressed();
     void setDisplay(Display* display);

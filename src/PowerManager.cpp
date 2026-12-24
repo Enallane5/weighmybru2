@@ -1,6 +1,8 @@
 #include "PowerManager.h"
 #include "Display.h"
 #include "Brew.h"
+#include "BoardConfig.h"
+#include <driver/gpio.h>
 
 PowerManager::PowerManager(uint8_t sleepTouchPin, Display* display) 
     : sleepTouchPin(sleepTouchPin), displayPtr(display), sleepTouchThreshold(0),
@@ -16,14 +18,7 @@ void PowerManager::begin() {
     // Set up the pin as digital input with pull-down resistor for the digital touch sensor module
     // This prevents false triggers when no touch sensor is connected
     pinMode(sleepTouchPin, INPUT_PULLDOWN);
-    
-    // Configure external wake-up on the touch pin
-    // Wake up when pin goes HIGH (touch sensor outputs HIGH when touched)
-    esp_sleep_enable_ext0_wakeup((gpio_num_t)sleepTouchPin, 1);
-    
     Serial.println("Power Manager initialized. Sleep touch sensor on GPIO" + String(sleepTouchPin));
-    Serial.println("Using EXT0 wake-up (digital touch sensor) with pull-down resistor");
-    Serial.println("Device will wake up when touch sensor outputs HIGH");
 }
 
 void PowerManager::update() {
@@ -124,14 +119,19 @@ void PowerManager::enterDeepSleep() {
         displayPtr->clear();
     }
     
-    // Print wake-up configuration for debugging
-    Serial.println("Wake-up configured for EXT0 on GPIO" + String(sleepTouchPin));
-    Serial.println("Will wake when pin goes HIGH");
-    
-    // Flush serial output
+    sleepNow();
+}
+
+void PowerManager::sleepNow() {
+    if (displayPtr != nullptr) displayPtr->setPowerSave(true);
+    Serial.println("Wake-up configured on GPIO" + String(sleepTouchPin) + " going HIGH");
     Serial.flush();
-    
-    // Enter deep sleep - will wake up on external signal
+    // Holding the HX711 clock high for over 60 us powers it down, and the hold lasts through deep sleep.
+    pinMode(HX711_CLOCK_PIN, OUTPUT);
+    digitalWrite(HX711_CLOCK_PIN, HIGH);
+    gpio_hold_en((gpio_num_t)HX711_CLOCK_PIN);
+    // EXT1 needs less of the RTC domain powered than EXT0.
+    esp_sleep_enable_ext1_wakeup(1ULL << sleepTouchPin, ESP_EXT1_WAKEUP_ANY_HIGH);
     esp_deep_sleep_start();
 }
 

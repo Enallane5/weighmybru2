@@ -981,6 +981,10 @@ void Display::showWeightWithFlowAndTimer(float weight) {
     push();
 }
 
+void Display::setPowerSave(bool on) {
+    if (displayConnected) display->ssd1306_command(on ? SSD1306_DISPLAYOFF : SSD1306_DISPLAYON);
+}
+
 // Skip the 11 ms I2C transfer when the picture has not changed.
 void Display::push() {
     const uint8_t* buf = display->getBuffer();

@@ -3,6 +3,7 @@
 #include <LittleFS.h>
 #include <ESPmDNS.h>
 #include <esp_sleep.h>
+#include <driver/gpio.h>
 #ifdef ESP_IDF_VERSION_MAJOR
     #include "esp_wifi.h"
     #include "esp_err.h"
@@ -44,6 +45,8 @@ PowerManager powerManager(sleepTouchPin, &oledDisplay);
 BatteryMonitor batteryMonitor(batteryPin);
 
 void setup() {
+  // The HX711 clock is held high through deep sleep to keep the HX711 powered down.
+  gpio_hold_dis((gpio_num_t)HX711_CLOCK_PIN);
   Serial.begin(115200);
   
   // Set CPU frequency explicitly for power optimization
@@ -106,12 +109,10 @@ void setup() {
   esp_sleep_wakeup_cause_t wakeup_reason = esp_sleep_get_wakeup_cause();
   switch(wakeup_reason) {
     case ESP_SLEEP_WAKEUP_EXT0:
+    case ESP_SLEEP_WAKEUP_EXT1:
       Serial.println("Wakeup caused by external signal (touch sensor)");
       // Show the same starting message as normal boot for consistency
       delay(1500);
-      break;
-    case ESP_SLEEP_WAKEUP_EXT1:
-      Serial.println("Wakeup caused by external signal using RTC_CNTL");
       break;
     case ESP_SLEEP_WAKEUP_TIMER:
       Serial.println("Wakeup caused by timer");
@@ -208,13 +209,12 @@ void setup() {
     
     delay(3000); // Show message for 3 seconds
     
-    // Force clear any display state and sleep immediately
     if (oledDisplay.isConnected()) {
       oledDisplay.clear();
     }
     
     Serial.println("Forcing deep sleep now...");
-    esp_deep_sleep_start();
+    powerManager.sleepNow();
   }
   
   Serial.printf("Battery voltage OK (%.2fV) - continuing boot\n", batteryVoltage);
