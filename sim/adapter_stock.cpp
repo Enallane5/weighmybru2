@@ -23,6 +23,8 @@ void fw_web_start() { oledDisplay.startTimer(); smbComms.sendRelayOn(); }
 void fw_web_stop() { oledDisplay.stopTimer(); smbComms.sendRelayOff(); }
 void fw_web_tare() { scale.tare(20); oledDisplay.resetTimer(); flowRate.resetTimerAveraging(); }
 void fw_ble_start() { oledDisplay.startTimer(); }
+void fw_ble_stop() { oledDisplay.stopTimer(); }
+void fw_ble_reset() { oledDisplay.resetTimer(); }
 void fw_calibrate(float known) {
     long raw = scale.getRawValue();
     if (known > 0 && raw != 0) scale.set_scale((float)raw / known);
@@ -37,3 +39,9 @@ int fw_shot_count() { return 0; }
 bool fw_summary() { return false; }
 void fw_set(const char*, float) {}
 void fw_pair_smb() {}
+
+// The original firmware's web server is not simulated.
+#include <string>
+bool sim_web_live = false;
+void sim_http_line(const std::string&) {}
+void sim_events_clients(size_t) {}
