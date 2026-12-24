@@ -14,3 +14,4 @@ sim/.build/
 sim/.gfx/
 sim_fs/
 sim/__pycache__/
+node_modules/
