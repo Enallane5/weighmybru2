@@ -76,6 +76,7 @@ private:
     uint8_t lastFrame[128 * 32 / 8];
     bool lastFrameValid = false;
     bool inverted = false;
+    int32_t shownTenths = 0;
     uint32_t doseShown = 0;
     void push();
     void showDoseMessage(float grams);

@@ -731,6 +731,11 @@ void Display::drawWeight(float weight) {
     if (weight >= -0.1 && weight <= 0.1) {
         displayWeight = 0.0; // Force to exactly 0.0 to avoid negative sign
     }
+    // Hold the shown tenth until the reading is clearly past it, so noise on
+    // a rounding edge doesn't flip the last digit back and forth.
+    if (fabsf(displayWeight - shownTenths / 10.0f) >= 0.08f || displayWeight == 0.0f)
+        shownTenths = lroundf(displayWeight * 10);
+    displayWeight = shownTenths / 10.0f;
     
     // Format weight string with consistent spacing (without "g" unit)
     String weightStr;
