@@ -21,6 +21,7 @@
 #include "Version.h"
 #include "SmbComms.h"
 #include "Brew.h"
+#include "ShotLog.h"
 
 // Board-specific pin configuration
 uint8_t dataPin = HX711_DATA_PIN;     // HX711 Data pin
@@ -36,6 +37,7 @@ FlowRate flowRate;
 BluetoothScale bluetoothScale;
 SmbComms smbComms;
 Brew brew(scale, flowRate, smbComms);
+ShotLog shotLog;
 TouchSensor touchSensor(touchPin, &brew);
 Display oledDisplay(sdaPin, sclPin, &scale, &flowRate);
 PowerManager powerManager(sleepTouchPin, &oledDisplay);
@@ -233,7 +235,8 @@ void setup() {
   smbComms.begin();
 
   brew.begin();
-  setupWebServer(scale, flowRate, bluetoothScale, oledDisplay, batteryMonitor, smbComms, powerManager, brew);
+  shotLog.begin();
+  setupWebServer(scale, flowRate, bluetoothScale, oledDisplay, batteryMonitor, smbComms, powerManager, brew, shotLog);
   
   // CRITICAL: After full initialization, check if WiFi should be disabled
   // This exactly replicates the tare button scenario: WiFi started, then disabled
@@ -263,6 +266,7 @@ void loop() {
     float weight = scale.getCurrentWeight();
     flowRate.update(weight, scale.sampleTime());
     brew.onReading(weight, flowRate.getFlowRate(), scale.sampleTime());
+    if (brew.running()) shotLog.sample(brew.elapsedMs(), weight, flowRate.getFlowRate());
     powerManager.notifyWeight(weight);
     if (millis() - lastSmbUpdate >= 50) {
       smbComms.sendWeightUpdate(weight);
@@ -270,6 +274,9 @@ void loop() {
     }
   }
   brew.loop();
+  shotLog.loop();
+  if (brew.justFinished()) shotLog.finish(brew);
+  else if (brew.state() == Brew::IDLE) shotLog.discard();
 
   static unsigned long lastBLEUpdate = 0;
   

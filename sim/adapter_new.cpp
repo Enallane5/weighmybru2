@@ -2,13 +2,15 @@
 #include "Scale.h"
 #include "FlowRate.h"
 #include "Brew.h"
+#include "ShotLog.h"
 #include "WebServer.h"
 
 extern Scale scale;
 extern FlowRate flowRate;
 extern Brew brew;
+extern ShotLog shotLog;
 
-void setupWebServer(Scale&, FlowRate&, BluetoothScale&, Display&, BatteryMonitor&, SmbComms&, PowerManager&, Brew&) {}
+void setupWebServer(Scale&, FlowRate&, BluetoothScale&, Display&, BatteryMonitor&, SmbComms&, PowerManager&, Brew&, ShotLog&) {}
 
 float fw_weight() { return scale.getCurrentWeight(); }
 float fw_flow() { return flowRate.getFlowRate(); }
@@ -22,12 +24,12 @@ void fw_web_tare() { brew.request(Brew::REQ_TARE); }
 void fw_ble_start() { brew.request(Brew::REQ_START); }
 void fw_calibrate(float known) { scale.calibrate(known); }
 
-float fw_dose() { return NAN; }
-float fw_target() { return NAN; }
-float fw_ratio() { return NAN; }
-bool fw_cue() { return false; }
-double fw_first_drop() { return NAN; }
-int fw_shot_count() { return 0; }
-bool fw_summary() { return false; }
+float fw_dose() { return brew.dose() > 0 ? brew.dose() : NAN; }
+float fw_target() { return brew.target(); }
+float fw_ratio() { return brew.ratio(); }
+bool fw_cue() { return brew.cue(); }
+double fw_first_drop() { return brew.firstDropSeconds(); }
+int fw_shot_count() { return shotLog.count(); }
+bool fw_summary() { return brew.state() == Brew::DONE; }
 void fw_set(const char*, float) {}
 void fw_pair_smb() {}

@@ -2,6 +2,7 @@
 #include <LittleFS.h>
 #include "WebServer.h"
 #include "Brew.h"
+#include "ShotLog.h"
 #include "Scale.h"
 #include "WiFiManager.h"
 #include <Preferences.h>
@@ -109,7 +110,7 @@ AsyncWebServer server(80);
  * Response: {"weight":45.23,"flowrate":2.15}
  */
 
-void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothScale, Display &display, BatteryMonitor &battery, SmbComms &smb, PowerManager &powerManager, Brew &brew) {
+void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothScale, Display &display, BatteryMonitor &battery, SmbComms &smb, PowerManager &powerManager, Brew &brew, ShotLog &shots) {
   if (!LittleFS.begin()) {
     Serial.println();
     Serial.println("=====================================");
@@ -751,6 +752,72 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
 
   // Serve static files for non-API paths
   server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
+
+  server.on("/api/brew", HTTP_GET, [&brew](AsyncWebServerRequest *request) {
+    char json[200];
+    snprintf(json, sizeof json,
+             "{\"dose\":%.1f,\"ratio\":%.2f,\"target\":%.1f,\"target_set\":%.1f,\"auto_start\":%s,\"lag\":%.2f}",
+             brew.dose(), brew.ratioSetting(), brew.target(), brew.targetSetting(),
+             brew.autoStart() ? "true" : "false", brew.lagSeconds());
+    request->send(200, "application/json", json);
+  });
+
+  server.on("/api/brew", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
+    auto num = [request](const char* name, float& out) {
+      if (!request->hasParam(name, true)) return false;
+      out = request->getParam(name, true)->value().toFloat();
+      return true;
+    };
+    float v;
+    if (num("dose", v)) brew.setDose(v);
+    if (num("ratio", v)) brew.setRatio(v);
+    if (num("target", v)) brew.setTarget(v);
+    if (request->hasParam("auto_start", true))
+      brew.setAutoStart(request->getParam("auto_start", true)->value() == "true");
+    if (request->hasParam("reset_lag", true)) brew.resetLearning();
+    request->send(200, "text/plain", "OK");
+  });
+
+  server.on("/api/time", HTTP_POST, [&shots](AsyncWebServerRequest *request) {
+    if (!request->hasParam("unix", true)) {
+      request->send(400, "text/plain", "Missing 'unix' parameter");
+      return;
+    }
+    shots.setClock(strtoul(request->getParam("unix", true)->value().c_str(), nullptr, 10));
+    request->send(200, "text/plain", "OK");
+  });
+
+  server.on("/api/shots", HTTP_GET, [&shots](AsyncWebServerRequest *request) {
+    request->send(200, "application/json", shots.listJson());
+  });
+
+  server.on("/api/shots.csv", HTTP_GET, [&shots](AsyncWebServerRequest *request) {
+    AsyncWebServerResponse *response = request->beginResponse(200, "text/csv", shots.summaryCsv());
+    response->addHeader("Content-Disposition", "attachment; filename=shots.csv");
+    request->send(response);
+  });
+
+  server.on("/api/shot", HTTP_GET, [&shots](AsyncWebServerRequest *request) {
+    uint32_t id = request->hasParam("id") ? request->getParam("id")->value().toInt() : 0;
+    String csv;
+    if (!id || !shots.shotCsv(id, csv)) {
+      request->send(404, "text/plain", "No such shot");
+      return;
+    }
+    AsyncWebServerResponse *response = request->beginResponse(200, "text/csv", csv);
+    response->addHeader("Content-Disposition", "attachment; filename=shot-" + String(id) + ".csv");
+    request->send(response);
+  });
+
+  server.on("/api/shot", HTTP_DELETE, [&shots](AsyncWebServerRequest *request) {
+    if (request->hasParam("all")) shots.requestClear();
+    else if (request->hasParam("id")) shots.requestRemove(request->getParam("id")->value().toInt());
+    else {
+      request->send(400, "text/plain", "Missing 'id' parameter");
+      return;
+    }
+    request->send(200, "text/plain", "OK");
+  });
 
   // 404 Not Found handler for unmatched routes
   server.onNotFound([](AsyncWebServerRequest *request) {

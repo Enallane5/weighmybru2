@@ -2,6 +2,7 @@
 #define WEBSERVER_H
 
 class Brew;
+class ShotLog;
 #include "Scale.h"
 #include "FlowRate.h"
 #include "BluetoothScale.h"
@@ -12,7 +13,7 @@ class Brew;
 
 extern float calibrationFactor;
 
-void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothScale, Display &display, BatteryMonitor &battery, SmbComms &smb, PowerManager &powerManager, Brew &brew);
+void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothScale, Display &display, BatteryMonitor &battery, SmbComms &smb, PowerManager &powerManager, Brew &brew, ShotLog &shots);
 void startWebServer();
 void stopWebServer();
 
