@@ -10,3 +10,6 @@ build-output/
 *.bin
 *.elf
 *.map
+sim/.build/
+sim/.gfx/
+sim_fs/

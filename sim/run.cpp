@@ -1,0 +1,511 @@
+// Runs one test against the firmware linked into this binary.
+// usage: wmbsim <test> [--sps 10|80] [--seed n] [--trace file.csv] [--frames dir]
+#include "world.h"
+#include "adapter.h"
+#include <Arduino.h>
+#include <Preferences.h>
+#include <map>
+#include <string>
+#include <stdexcept>
+#include <filesystem>
+
+void setup();
+void loop();
+
+static FILE* traceFile = nullptr;
+static std::string framesDir;
+static double nextTrace = 0;
+static double maxGap = 0;
+static unsigned long loops = 0;
+static std::function<void()> hook;
+
+static const int PAD_TARE = 4;
+static const int PAD_TIMER = 3;
+
+static void tap(int pin, double s = 0.15) { W.padUntil[pin] = W.t + s; }
+static void hold(int pin, double s) { W.padUntil[pin] = W.t + s; }
+
+static void loopOnce() {
+    double t0 = W.t;
+    loop();
+    loops++;
+    maxGap = std::max(maxGap, W.t - t0);
+    if (hook) hook();
+    if (traceFile && W.t >= nextTrace) {
+        nextTrace = W.t + 0.02;
+        fprintf(traceFile, "%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%.3f\n", W.t, W.truth(), fw_weight(), W.flow + W.pourRate,
+                fw_flow(), fw_timer(), fw_timer_running() ? 1 : 0, fw_cue() ? 1 : 0, (double)fw_target());
+    }
+}
+
+static void run(double s) {
+    double end = W.t + s;
+    while (W.t < end) loopOnce();
+}
+
+static void runUntil(const std::function<bool()>& f, double timeout) {
+    double end = W.t + timeout;
+    while (W.t < end && !f()) loopOnce();
+}
+
+static void saveFrame(const char* name) {
+    if (framesDir.empty()) return;
+    std::filesystem::create_directories(framesDir);
+    std::string p = framesDir + "/" + name + ".pbm";
+    FILE* f = fopen(p.c_str(), "wb");
+    fprintf(f, "P1\n128 32\n");
+    for (int y = 0; y < 32; y++) {
+        for (int x = 0; x < 128; x++) fputs(W.frame[x + (y / 8) * 128] & (1 << (y & 7)) ? "1 " : "0 ", f);
+        fputc('\n', f);
+    }
+    fclose(f);
+}
+
+static void pairSmb() {
+    Preferences p;
+    p.begin("smb", false);
+    uint8_t mac[6] = {0xA0, 0xB7, 0x65, 0x11, 0x22, 0x33};
+    p.putBool("paired", true);
+    p.putBytes("smb_mac", mac, 6);
+    p.putFloat("setpoint", 36.0f);
+    p.end();
+}
+
+static int countRx(uint8_t type) {
+    int n = 0;
+    for (auto& e : W.smbRx) n += e.second == type;
+    return n;
+}
+
+static void boot() {
+    setup();
+    run(2.0);
+}
+
+// Put a cup down and tare with the pad, the normal way.
+static void cupAndTare(double cup = 95) {
+    W.cup = cup;
+    W.liquid = 0;
+    run(1.5);
+    tap(PAD_TARE);
+    run(4.0);
+}
+
+enum StartMode { PRESS, AUTO, WEB };
+enum StopMode { BY_CUE, BY_DISPLAY, BY_RELAY, AT_TIME };
+
+struct ShotResult {
+    double finalTruth = 0, timerShown = 0, timerStartAbs = NAN, firstDropTrue = 0, pumpStart = 0, pumpStop = 0,
+           flowEnd = 0, fwFirstDrop = NAN, fwDisplayFinal = 0;
+};
+
+static ShotResult pullShot(const ShotProfile& prof, StartMode start, StopMode stop, double target,
+                           double reaction = 0.35, double stopAt = 30) {
+    W.shot = prof;
+    ShotResult r;
+    W.machineSwitch = true;
+    if (start == PRESS) tap(PAD_TIMER);
+    if (start == WEB) fw_web_start();
+    double t0 = W.t;
+    double switchOffAt = -1;
+    bool decided = false;
+    hook = [&]() {
+        if (switchOffAt < 0 && !decided) {
+            bool go = false;
+            if (stop == BY_CUE) go = std::isnan((float)fw_target()) ? fw_weight() >= target : fw_cue();
+            if (stop == BY_DISPLAY) go = fw_weight() >= target;
+            if (stop == AT_TIME) go = W.t - t0 >= stopAt;
+            if (stop == BY_RELAY) go = false;
+            if (go) { switchOffAt = W.t + reaction; decided = true; }
+        }
+        if (switchOffAt > 0 && W.t >= switchOffAt) { W.machineSwitch = false; switchOffAt = -2; }
+        if (fw_timer_running() && std::isnan(r.timerStartAbs)) r.timerStartAbs = W.t - fw_timer();
+    };
+    runUntil([&]() { return !W.pumpOn() && W.t - t0 > 1; }, 90);
+    if (stop == BY_RELAY) W.machineSwitch = false;
+    run(9.0);
+    hook = nullptr;
+    r.finalTruth = W.liquid;
+    r.timerShown = fw_timer();
+    r.firstDropTrue = W.firstDrop;
+    r.pumpStart = W.pumpStart;
+    r.pumpStop = W.pumpStop;
+    r.flowEnd = W.flowEnd;
+    r.fwFirstDrop = fw_first_drop();
+    r.fwDisplayFinal = fw_weight();
+    return r;
+}
+
+static ShotProfile profile(std::mt19937& rng, bool gusher = false) {
+    std::uniform_real_distribution<double> u(0, 1);
+    ShotProfile p;
+    p.fill = gusher ? 2.5 + u(rng) : 5 + 3 * u(rng);
+    p.peak = gusher ? 4.0 + u(rng) : 1.5 + 0.9 * u(rng);
+    p.ramp = 1.0 + u(rng);
+    p.slope = 0.005 + 0.015 * u(rng);
+    p.dripTau = 0.8 + 0.2 * u(rng);
+    return p;
+}
+
+struct Result {
+    bool pass = true;
+    std::string notes;
+    std::map<std::string, double> m;
+    void check(bool ok, const std::string& what) { if (!ok) { pass = false; notes += what + "; "; } }
+};
+
+using Test = std::function<void(Result&)>;
+
+static std::map<std::string, Test> tests() {
+    std::map<std::string, Test> T;
+
+    T["sample_rate"] = [](Result& r) {
+        boot();
+        unsigned long c0 = W.conversions, k0 = W.taken;
+        run(10);
+        double conv = W.conversions - c0, used = W.taken - k0;
+        r.m["hx711_per_s"] = conv / 10;
+        r.m["used_per_s"] = used / 10;
+        r.check(used >= 0.9 * conv, "firmware skips HX711 samples");
+    };
+
+    T["flow_step"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        W.pourRate = 2.0;
+        double t0 = W.t, reach = -1;
+        hook = [&]() { if (reach < 0 && fw_flow() >= 1.8f) reach = W.t - t0; };
+        run(6);
+        double se = 0; int n = 0;
+        hook = [&]() { double e = fw_flow() - 2.0; se += e * e; n++; };
+        run(6);
+        hook = nullptr;
+        W.pourRate = 0;
+        r.m["t90_s"] = reach;
+        r.m["steady_rms_gps"] = std::sqrt(se / std::max(n, 1));
+        double limit = W.sps >= 80 ? 0.8 : 1.2;
+        r.check(reach > 0 && reach <= limit, "flow takes too long to reach 90%");
+        r.check(r.m["steady_rms_gps"] <= 0.15, "steady flow too noisy");
+    };
+
+    T["tare_blocking"] = [](Result& r) {
+        boot();
+        W.cup = 95;
+        run(1.5);
+        maxGap = 0;
+        tap(PAD_TARE);
+        run(4);
+        r.m["pad_max_gap_ms"] = maxGap * 1000;
+        r.m["after_pad_tare_g"] = fw_weight();
+        W.cup = 150;
+        run(1.5);
+        maxGap = 0;
+        fw_web_tare();
+        run(3);
+        r.m["web_max_gap_ms"] = maxGap * 1000;
+        r.m["after_web_tare_g"] = fw_weight();
+        r.check(r.m["pad_max_gap_ms"] < 60 && r.m["web_max_gap_ms"] < 60, "tare freezes the main loop");
+        r.check(std::fabs(fw_weight()) < 0.05, "tare not accurate");
+    };
+
+    T["calibrate"] = [](Result& r) {
+        boot();
+        fw_web_tare();
+        run(3);
+        W.extra = 100;
+        run(2);
+        maxGap = 0;
+        fw_calibrate(100);
+        run(4);
+        r.m["cal_max_gap_ms"] = maxGap * 1000;
+        W.extra = 0;
+        run(2);
+        fw_web_tare();
+        run(3);
+        W.extra = 250;
+        run(3);
+        r.m["read_250g"] = fw_weight();
+        r.check(r.m["cal_max_gap_ms"] < 60, "calibration freezes the main loop");
+        r.check(std::fabs(fw_weight() - 250) < 0.25, "calibration inaccurate");
+    };
+
+    T["timer_shared"] = [](Result& r) {
+        boot();
+        fw_web_start();
+        run(3);
+        tap(PAD_TIMER);
+        run(1.5);
+        double a = fw_timer();
+        run(1.0);
+        double b = fw_timer();
+        r.m["web_then_pad_running"] = fw_timer_running();
+        r.check(!fw_timer_running() && a == b, "pad tap after a web start does not stop the timer");
+        tap(PAD_TIMER);
+        run(1.5);
+        tap(PAD_TIMER);
+        run(1.5);
+        fw_ble_start();
+        run(2);
+        tap(PAD_TIMER);
+        run(1.5);
+        r.m["ble_then_pad_running"] = fw_timer_running();
+        r.check(!fw_timer_running(), "pad tap after a Bluetooth start does not stop the timer");
+    };
+
+    T["relay_auto"] = [](Result& r) {
+        pairSmb();
+        boot();
+        W.smbPresent = false;
+        cupAndTare();
+        std::mt19937 rng(7);
+        pullShot(profile(rng), AUTO, AT_TIME, 36, 0, 25);
+        r.m["relay_on_packets"] = countRx(0x10);
+        r.check(countRx(0x10) == 0, "automatic start sent RELAY_ON");
+    };
+
+    T["relay_sleep"] = [](Result& r) {
+        pairSmb();
+        boot();
+        W.smbPresent = true;
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        run(3);
+        r.m["relay_on_before_sleep"] = W.relay;
+        int offs = countRx(0x11);
+        hold(PAD_TIMER, 1.3);
+        try { run(10); } catch (std::exception&) {}
+        r.m["asleep"] = W.asleep;
+        r.m["relay_off_packets"] = countRx(0x11) - offs;
+        r.check(W.asleep, "never went to sleep");
+        r.check(countRx(0x11) > offs && !W.relay, "went to sleep with the pump relay on");
+    };
+
+    T["idle_noise"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        float last = fw_weight(), worst = 0;
+        int changes = 0;
+        hook = [&]() {
+            float w = std::round(fw_weight() * 10) / 10;
+            if (w != last) changes++;
+            last = w;
+            worst = std::max(worst, std::fabs(fw_weight()));
+        };
+        run(60);
+        hook = nullptr;
+        r.m["display_changes_per_min"] = changes;
+        r.m["max_abs_g"] = worst;
+        r.m["frames_per_s"] = 0;
+        unsigned long f0 = W.framePushes;
+        run(10);
+        r.m["frames_per_s"] = (W.framePushes - f0) / 10.0;
+        r.check(worst < 0.1, "idle reading wanders");
+        r.check(!fw_timer_running(), "timer started by itself");
+    };
+
+    T["drift"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        W.driftPerMin = 0.15;
+        run(240);
+        r.m["shown_after_4min_g"] = fw_weight();
+        r.check(!fw_timer_running(), "drift started the timer");
+    };
+
+    T["cup_place"] = [](Result& r) {
+        boot();
+        fw_web_tare();
+        run(3);
+        W.cup = 120;
+        run(5);
+        r.m["timer_after_cup"] = fw_timer();
+        r.check(!fw_timer_running() && fw_timer() == 0, "placing a cup started the timer");
+        tap(PAD_TARE);
+        run(4);
+        W.extra = 25;
+        run(0.3);
+        W.extra = 0;
+        run(4);
+        r.check(!fw_timer_running() && fw_timer() == 0, "a bump started the timer");
+    };
+
+    T["slow_drips"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        W.pourRate = 0.08;
+        run(30);
+        W.pourRate = 0;
+        r.m["timer"] = fw_timer();
+        r.check(!fw_timer_running() && fw_timer() == 0, "slow drips started the timer");
+    };
+
+    T["shot_auto"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        std::mt19937 rng(W.rng());
+        ShotResult s = pullShot(profile(rng), AUTO, AT_TIME, 36, 0, 28);
+        r.m["start_err_s"] = s.timerStartAbs - s.firstDropTrue;
+        double endAbs = s.timerStartAbs + s.timerShown;
+        r.m["stop_err_s"] = endAbs - s.flowEnd;
+        r.m["timer_s"] = s.timerShown;
+        r.check(!std::isnan(s.timerStartAbs) && std::fabs(r.m["start_err_s"]) < 0.35, "auto start not at first drops");
+        r.check(!std::isnan(s.timerStartAbs) && std::fabs(r.m["stop_err_s"]) < 1.0, "auto stop not at end of flow");
+        r.check(!fw_timer_running(), "timer still running after the shot");
+        W.cup = 0; W.liquid = 0;
+        run(5);
+        r.check(!fw_timer_running(), "removing the cup restarted the timer");
+    };
+
+    T["shot_manual"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        std::mt19937 rng(W.rng());
+        ShotResult s = pullShot(profile(rng), PRESS, BY_DISPLAY, 36);
+        r.m["start_err_s"] = s.timerStartAbs - s.pumpStart;
+        r.m["first_drop_err_s"] = s.fwFirstDrop - (s.firstDropTrue - s.pumpStart);
+        r.check(std::fabs(r.m["start_err_s"]) < 0.25, "manual start not counted from the press");
+        r.check(!std::isnan(s.fwFirstDrop) && std::fabs(r.m["first_drop_err_s"]) < 0.4, "time to first drop missing or wrong");
+    };
+
+    auto session = [](Result& r, bool gusher) {
+        boot();
+        std::mt19937 rng(W.rng());
+        std::vector<double> err;
+        for (int i = 0; i < 6; i++) {
+            cupAndTare();
+            ShotResult s = pullShot(profile(rng, gusher), PRESS, BY_CUE, 36);
+            err.push_back(s.finalTruth - 36);
+            r.m["err_shot" + std::to_string(i + 1)] = s.finalTruth - 36;
+            W.cup = 0; W.liquid = 0;
+            run(4);
+        }
+        double late = (std::fabs(err[3]) + std::fabs(err[4]) + std::fabs(err[5])) / 3;
+        r.m["mean_abs_err_last3"] = late;
+        r.check(late < (gusher ? 1.5 : 0.8), "stopping by hand misses the target");
+    };
+    T["shot36_cue"] = [session](Result& r) { session(r, false); };
+    T["gusher_cue"] = [session](Result& r) { session(r, true); };
+
+    T["tare_mid"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        runUntil([]() { return W.liquid > 15; }, 40);
+        fw_web_tare();
+        float minF = 99, maxF = -99, minW = 99;
+        double t0 = W.t;
+        hook = [&]() { if (W.t - t0 > 0.3) { minF = std::min(minF, fw_flow()); maxF = std::max(maxF, fw_flow()); } minW = std::min(minW, fw_weight()); };
+        run(4);
+        hook = nullptr;
+        W.machineSwitch = false;
+        run(8);
+        r.m["flow_min"] = minF;
+        r.m["flow_max"] = maxF;
+        r.m["weight_min"] = minW;
+        r.check(minF > 0.8 && maxF < 4.0, "flow jumps after a mid-stream tare");
+        r.check(minW > -0.5, "weight goes negative after a mid-stream tare");
+    };
+
+    T["dose"] = [](Result& r) {
+        boot();
+        W.cup = 40;
+        run(1.5);
+        tap(PAD_TARE);
+        run(4);
+        W.extra = 18.0;
+        run(3);
+        tap(PAD_TARE);
+        run(4);
+        r.m["dose"] = fw_dose();
+        W.cup = 0; W.extra = 0;
+        run(2);
+        cupAndTare(95);
+        r.m["dose_after_cup_tare"] = fw_dose();
+        r.m["target"] = fw_target();
+        std::mt19937 rng(3);
+        ShotResult s = pullShot(profile(rng), PRESS, AT_TIME, 36, 0, 20);
+        r.m["ratio_shown"] = fw_ratio();
+        r.m["ratio_true"] = s.finalTruth / 18.0;
+        r.check(std::fabs(fw_dose() - 18.0) < 0.15, "dose not captured");
+        r.check(std::fabs(fw_target() - 36.0) < 0.3, "target not dose x ratio");
+        r.check(std::fabs(fw_ratio() - s.finalTruth / 18.0) < 0.05, "ratio wrong");
+    };
+
+    T["summary_history"] = [](Result& r) {
+        boot();
+        int before = fw_shot_count();
+        std::mt19937 rng(5);
+        for (int i = 0; i < 55; i++) {
+            cupAndTare();
+            ShotProfile p = profile(rng);
+            p.fill = 1; p.peak = 3;
+            pullShot(p, PRESS, AT_TIME, 36, 0, 6);
+            if (i == 0) { r.m["summary_shown"] = fw_summary(); saveFrame("summary"); }
+            W.cup = 0; W.liquid = 0;
+            run(2);
+        }
+        r.m["shots_kept"] = fw_shot_count();
+        size_t bytes = 0;
+        std::string root = getenv("SIM_FS") ? getenv("SIM_FS") : "sim_fs";
+        if (std::filesystem::exists(root))
+            for (auto& e : std::filesystem::recursive_directory_iterator(root)) if (e.is_regular_file()) bytes += e.file_size();
+        r.m["history_bytes"] = (double)bytes;
+        r.check(fw_summary() || r.m["summary_shown"] > 0, "no end-of-shot summary");
+        r.check(fw_shot_count() == 50 && before == 0, "history not capped at 50");
+        r.check(bytes <= 160 * 1024, "history uses too much flash");
+    };
+
+    T["frames"] = [](Result& r) {
+        boot();
+        saveFrame("boot");
+        cupAndTare();
+        saveFrame("tared");
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        runUntil([]() { return W.liquid > 20; }, 40);
+        saveFrame("brewing");
+        runUntil([]() { return fw_cue(); }, 30);
+        saveFrame("cue");
+        W.machineSwitch = false;
+        run(8);
+        saveFrame("done");
+        r.m["ok"] = 1;
+    };
+
+    return T;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) { fprintf(stderr, "usage: wmbsim <test> [--sps n] [--seed n] [--trace f] [--frames d]\n"); return 2; }
+    std::string name = argv[1];
+    int sps = 10; unsigned seed = 1;
+    std::string trace;
+    for (int i = 2; i + 1 < argc; i += 2) {
+        std::string k = argv[i], v = argv[i + 1];
+        if (k == "--sps") sps = atoi(v.c_str());
+        else if (k == "--seed") seed = (unsigned)atoi(v.c_str());
+        else if (k == "--trace") trace = v;
+        else if (k == "--frames") framesDir = v;
+    }
+    auto T = tests();
+    if (name == "list") { for (auto& t : T) printf("%s\n", t.first.c_str()); return 0; }
+    if (!T.count(name)) { fprintf(stderr, "unknown test %s\n", name.c_str()); return 2; }
+    W.reset(seed);
+    W.sps = sps;
+    if (!trace.empty()) {
+        traceFile = fopen(trace.c_str(), "w");
+        fprintf(traceFile, "t,truth,weight,flow_true,flow,timer,running,cue,target\n");
+    }
+    Result r;
+    try { T[name](r); }
+    catch (std::exception& e) { r.pass = false; r.notes += std::string("crashed: ") + e.what() + "; "; }
+    if (traceFile) fclose(traceFile);
+    printf("{\"test\":\"%s\",\"sps\":%d,\"seed\":%u,\"pass\":%s,\"notes\":\"%s\"", name.c_str(), sps, seed,
+           r.pass ? "true" : "false", r.notes.c_str());
+    for (auto& kv : r.m) printf(",\"%s\":%.4f", kv.first.c_str(), std::isnan(kv.second) ? -999.0 : kv.second);
+    printf("}\n");
+    return r.pass ? 0 : 1;
+}
