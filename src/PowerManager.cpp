@@ -1,12 +1,13 @@
 #include "PowerManager.h"
 #include "Display.h"
+#include "Brew.h"
 
 PowerManager::PowerManager(uint8_t sleepTouchPin, Display* display) 
     : sleepTouchPin(sleepTouchPin), displayPtr(display), sleepTouchThreshold(0),
       lastSleepTouchState(false), lastSleepTouchTime(0), touchStartTime(0),
       debounceDelay(200), sleepCountdownStart(0), sleepCountdownActive(false),
       longPressDetected(false), cancelledRecently(false), cancelTime(0),
-      timerState(TimerState::STOPPED), lastTimerControlTime(0),
+      lastTimerControlTime(0),
       _autoSleepEnabled(false), _autoSleepTime(300), _autoSleepDrift(1.0f),
       _autoSleepBaseline(0.0f), _autoSleepWindowStart(0), _autoSleepHasBaseline(false) {
 }
@@ -114,6 +115,7 @@ void PowerManager::update() {
 
 void PowerManager::enterDeepSleep() {
     Serial.println("Entering deep sleep mode...");
+    if (brew) brew->beforeSleep();
     
     if (displayPtr != nullptr) {
         displayPtr->clearMessageState(); // Clear countdown message state
@@ -173,52 +175,11 @@ void PowerManager::showSleepCountdown(int seconds) {
 }
 
 void PowerManager::handleTimerControl() {
-    if (displayPtr == nullptr) return;
-    
-    // Prevent rapid successive timer control actions (minimum 300ms between actions)
-    unsigned long currentTime = millis();
-    if (currentTime - lastTimerControlTime < 300) {
-        Serial.println("Timer control ignored - too soon after last action");
-        return;
-    }
-    
-    lastTimerControlTime = currentTime;
-    Serial.println("Timer control triggered");
-    
-    // Unified mode timer control
-    switch (timerState) {
-        case TimerState::STOPPED:
-            // First tap - start timer
-            displayPtr->startTimer();
-            timerState = TimerState::RUNNING;
-            Serial.println("Timer started");
-            if (_relayOnCb) _relayOnCb();   // Notify StopMyBru relay ON
-            break;
-            
-        case TimerState::RUNNING:
-            // Second tap - stop/pause timer
-            displayPtr->stopTimer();
-            timerState = TimerState::PAUSED;
-            Serial.println("Timer stopped/paused");
-            if (_relayOffCb) _relayOffCb(); // Notify StopMyBru relay OFF
-            break;
-            
-        case TimerState::PAUSED:
-            // Third tap - reset timer
-            displayPtr->resetTimer();
-            timerState = TimerState::STOPPED;
-            Serial.println("Timer reset");
-            if (_relayOffCb) _relayOffCb(); // Notify StopMyBru relay OFF
-            break;
-    }
+    unsigned long now = millis();
+    if (now - lastTimerControlTime < 300) return;
+    lastTimerControlTime = now;
+    if (brew) brew->request(Brew::REQ_BUTTON);
 }
-
-void PowerManager::resetTimerState() {
-    timerState = TimerState::STOPPED;
-    Serial.println("PowerManager timer state reset");
-}
-
-// ── Auto-sleep ────────────────────────────────────────────────────────────────
 
 void PowerManager::notifyWeight(float weight) {
     if (!_autoSleepEnabled) return;

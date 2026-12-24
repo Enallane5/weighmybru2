@@ -46,13 +46,7 @@ public:
     // WiFi manager reference for network status display  
     void setWiFiManager(class WiFiManager* wifi);
     
-    // Timer management
-    void startTimer();
-    void stopTimer();
-    void resetTimer();
-    bool isTimerRunning() const;
-    float getTimerSeconds() const;
-    unsigned long getElapsedTime() const; // Get current elapsed time in milliseconds
+    void setBrew(class Brew* b) { brew = b; }
     
 private:
     uint8_t sdaPin;
@@ -76,12 +70,8 @@ private:
     bool showingMessage;
     String currentMessage;
     
-    // Timer system
-    unsigned long timerStartTime;
-    unsigned long timerPausedTime;
-    bool timerRunning;
-    bool timerPaused;
-    float lastFlowRate; // Store last flow rate for comparison
+    class Brew* brew = nullptr;
+    float getTimerSeconds() const;
     
     // Status page system
     bool showingStatusPage;

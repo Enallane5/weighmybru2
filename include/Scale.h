@@ -8,68 +8,89 @@ class Scale {
 public:
     Scale(uint8_t dataPin, uint8_t clockPin, float calibrationFactor);
     bool begin();  // Returns true if successful, false if HX711 fails
-    void tare(uint8_t times = 20);
-    void set_scale(float factor);
+
+    // Reads the HX711 if it has a new sample. Call as often as possible from the main loop.
+    bool update();
     float getWeight();
-    float getCurrentWeight();
+    float getCurrentWeight() const { return currentWeight; }
+    uint32_t sampleTime() const { return lastSampleMs; }
+    float sampleRate() const { return intervalMs > 0 ? 1000.0f / intervalMs : 0; }
+    bool fastRate() const { return intervalMs > 0 && intervalMs < 40; }
+
+    // Tare and calibration run over the next readings instead of blocking.
+    // Both may be requested from any task; the work happens in update().
+    void tare();
+    void tare(uint8_t) { tare(); }
+    bool isTaring() const { return tareLeft > 0 || tarePending; }
+    void calibrate(float knownGrams);
+    bool isCalibrating() const { return calLeft > 0 || calPending > 0; }
+
+    void set_scale(float factor);
     long getRawValue();
-    void saveCalibration(); // Save calibration factor to NVS
-    void loadCalibration(); // Load calibration factor from NVS
-    float getCalibrationFactor() const { return calibrationFactor; } // Getter for API
-    bool isHX711Connected() const { return isConnected; } // Check if HX711 is responding
-    
-    // Filtering configuration - adjustable for different load cells
+    void saveCalibration();
+    void loadCalibration();
+    float getCalibrationFactor() const { return calibrationFactor; }
+    bool isHX711Connected() const { return isConnected; }
+
     void setBrewingThreshold(float threshold);
     void setStabilityTimeout(unsigned long timeout);
     void setMedianSamples(int samples);
     void setAverageSamples(int samples);
-    
     float getBrewingThreshold() const { return brewingThreshold; }
     unsigned long getStabilityTimeout() const { return stabilityTimeout; }
     int getMedianSamples() const { return medianSamples; }
     int getAverageSamples() const { return averageSamples; }
-    String getFilterState() const; // Get current filter state as string for debugging
-    
+    String getFilterState() const;
     void saveFilterSettings();
     void loadFilterSettings();
-    
-    // FlowRate integration for tare operations
+
     void setFlowRatePtr(class FlowRate* flowRatePtr);
-    
+
 private:
     HX711 hx711;
     Preferences preferences;
     uint8_t dataPin;
     uint8_t clockPin;
     float calibrationFactor = 0.0f;
-    float currentWeight;
-    bool isConnected = false;  // Track HX711 connection status
-    class FlowRate* flowRatePtr = nullptr; // For pausing flow rate during tare
-    
-    // Smart filtering variables - reduced buffer for faster response
-    static const int MAX_SAMPLES = 10;  // Reduced from 50 to 10 for faster response
+    float currentWeight = 0.0f;
+    bool isConnected = false;
+    class FlowRate* flowRatePtr = nullptr;
+
+    double offset = 0;
+    long lastRaw = 0;
+    uint32_t lastSampleMs = 0;
+    float intervalMs = 0;
+
+    static const int MAX_SAMPLES = 16;
     float readings[MAX_SAMPLES];
     int readingIndex = 0;
     bool samplesInitialized = false;
-    float previousFilteredWeight = 0;
-    
-    // Brewing state tracking for smart filtering
-    enum FilterState {
-        STABLE,     // Using average filter - stable weight
-        BREWING,    // Using median filter - active brewing
-        TRANSITIONING // Waiting for stability after brewing activity
-    };
+
+    enum FilterState { STABLE, BREWING, TRANSITIONING };
     FilterState currentFilterState = STABLE;
-    unsigned long lastBrewingActivity = 0;  // Track when brewing was last detected
-    float lastStableWeight = 0.0f;          // Last weight when in stable state
-    
-    // Configurable filtering parameters
-    float brewingThreshold = 0.15f;  // Keep for API compatibility
-    unsigned long stabilityTimeout = 2000;  // Keep for API compatibility
-    int medianSamples = 3;  // Keep for API compatibility
-    int averageSamples = 2;  // Samples for average filter - reduced for faster response
-    
-    // Filter methods
+    unsigned long lastBrewingActivity = 0;
+
+    float brewingThreshold = 0.15f;
+    unsigned long stabilityTimeout = 2000;
+    int medianSamples = 3;
+    int averageSamples = 2;
+
+    volatile bool tarePending = false;
+    int tareLeft = 0;
+    double tareSum = 0;
+    long tareMin = 0, tareMax = 0;
+    volatile float calPending = 0;
+    float calGrams = 0;
+    int calLeft = 0;
+    double calSum = 0;
+
+    float toGrams(long raw) const { return (float)((raw - offset) / calibrationFactor); }
+    void filter(float grams, uint32_t now);
+    void startTare();
+    void stepTare(long raw);
+    void stepCalibration(long raw);
+    void shiftReadings(float grams);
+    int scaled(int samples) const;
     float medianFilter(int samples);
     float averageFilter(int samples);
     void initializeSamples(float initialValue);

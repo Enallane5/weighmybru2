@@ -1,139 +1,185 @@
 #include "Scale.h"
-#include "WebServer.h"
-#include "Calibration.h"
 #include "FlowRate.h"
+#include <climits>
 
 Scale::Scale(uint8_t dataPin, uint8_t clockPin, float calibrationFactor)
-    : dataPin(dataPin), clockPin(clockPin), calibrationFactor(calibrationFactor), currentWeight(0.0f),
-      readingIndex(0), samplesInitialized(false), previousFilteredWeight(0), medianSamples(3), averageSamples(2),
-      currentFilterState(STABLE), lastBrewingActivity(0), lastStableWeight(0.0f) {
-    // Initialize readings array
-    for (int i = 0; i < MAX_SAMPLES; i++) {
-        readings[i] = 0.0f;
-    }
+    : dataPin(dataPin), clockPin(clockPin), calibrationFactor(calibrationFactor) {
+    for (int i = 0; i < MAX_SAMPLES; i++) readings[i] = 0.0f;
 }
 
 bool Scale::begin() {
-    Serial.println("Starting scale initialization...");
-    
     preferences.begin("scale", false);
     calibrationFactor = preferences.getFloat("calib", calibrationFactor);
-    
-    // Load filtering parameters with load cell-specific defaults
     loadFilterSettings();
-    
-    // Auto-adjust brewing threshold based on calibration factor and load cell characteristics
-    // Only if not previously saved by user (check if key exists)
+
+    // Pick a brewing threshold from the calibration factor unless the user has set one.
     if (!preferences.isKey("brew_thresh")) {
-        // For 3kg load cells (1mV/V): calibration factors typically 400-800
-        // For 500g load cells (2mV/V): calibration factors typically 2000-5000+
-        if (calibrationFactor < 1000) {
-            brewingThreshold = 0.25f;  // 3kg load cell with 1mV/V - needs higher threshold due to lower sensitivity
-            Serial.println("Auto-detected 3kg load cell (low calibration factor)");
-        } else if (calibrationFactor < 2500) {
-            brewingThreshold = 0.15f; // Medium sensitivity load cell
-            Serial.println("Auto-detected medium sensitivity load cell");
-        } else {
-            brewingThreshold = 0.1f;  // 500g load cell with 2mV/V - more sensitive, can use lower threshold
-            Serial.println("Auto-detected high sensitivity load cell (500g/2mV/V type)");
-        }
-        saveFilterSettings(); // Save auto-detected values
+        if (calibrationFactor < 1000) brewingThreshold = 0.25f;       // 3 kg, 1 mV/V cells
+        else if (calibrationFactor < 2500) brewingThreshold = 0.15f;
+        else brewingThreshold = 0.1f;                                // 500 g, 2 mV/V cells
+        saveFilterSettings();
     }
-    
     preferences.end();
-    
-    // Initialize HX711 with error handling
-    Serial.println("Initializing HX711...");
+
     hx711.begin(dataPin, clockPin);
-    hx711.set_scale(calibrationFactor);
-    
-    // Test if HX711 is responding with a timeout
-    Serial.println("Testing HX711 connection...");
-    unsigned long startTime = millis();
-    bool testPassed = false;
-    
-    // Try to get a reading with 3 second timeout
-    while (millis() - startTime < 3000) {
-        if (hx711.is_ready()) {
-            long testReading = hx711.read();
-            if (testReading != 0) {  // HX711 returns 0 when not connected
-                testPassed = true;
-                Serial.println("HX711 test reading: " + String(testReading));
-                break;
-            }
+    unsigned long start = millis();
+    while (millis() - start < 3000) {
+        if (hx711.is_ready() && hx711.read() != 0) {  // reads 0 when nothing is connected
+            isConnected = true;
+            break;
         }
-        delay(100);  // Small delay between attempts
+        delay(10);
     }
-    
-    if (testPassed) {
-        Serial.println("HX711 connected successfully");
-        isConnected = true;
-        
-        // Only tare if connection is confirmed
-        Serial.println("Performing initial tare...");
-        hx711.tare();
-        
-        Serial.println("Smart Scale filtering configured:");
-        Serial.println("Brewing threshold: " + String(brewingThreshold) + "g");
-        Serial.println("Stability timeout: " + String(stabilityTimeout) + "ms");
-        Serial.println("Median samples (brewing): " + String(medianSamples));
-        Serial.println("Average samples (stable): " + String(averageSamples));
-        Serial.println("Smart filtering: ENABLED - Dynamic filter switching based on brewing activity");
-        
-        return true;
-    } else {
-        Serial.println("ERROR: HX711 not responding!");
-        Serial.println("Check connections:");
-        Serial.println("- VCC to 3.3V or 5V");
-        Serial.println("- GND to GND");
-        Serial.println("- DT to GPIO " + String(dataPin));
-        Serial.println("- SCK to GPIO " + String(clockPin));
-        Serial.println("- Load cell connections");
-        
-        isConnected = false;
+    if (!isConnected) {
+        Serial.printf("HX711 not responding on DT=%d SCK=%d\n", dataPin, clockPin);
         return false;
+    }
+
+    double sum = 0;
+    uint32_t t0 = millis();
+    for (int i = 0; i < 10; i++) sum += hx711.read();
+    offset = sum / 10;
+    intervalMs = (millis() - t0) / 10.0f;
+    Serial.printf("HX711 ready, %.0f samples/s\n", sampleRate());
+    return true;
+}
+
+bool Scale::update() {
+    if (!isConnected) return false;
+    if (tarePending) startTare();
+    if (calPending > 0) {
+        calGrams = calPending;
+        calPending = 0;
+        calSum = 0;
+        calLeft = fastRate() ? 40 : 10;
+    }
+    if (!hx711.is_ready()) return false;
+
+    long raw = hx711.read();
+    uint32_t now = millis();
+    if (lastSampleMs) {
+        float dt = now - lastSampleMs;
+        if (dt < 500) intervalMs += (dt - intervalMs) * 0.1f;
+    }
+    lastSampleMs = now;
+    lastRaw = raw;
+
+    if (tareLeft > 0) stepTare(raw);
+    if (calLeft > 0) stepCalibration(raw);
+    filter(toGrams(raw), now);
+    return true;
+}
+
+float Scale::getWeight() {
+    update();
+    return currentWeight;
+}
+
+void Scale::tare() {
+    if (isConnected) tarePending = true;
+}
+
+void Scale::calibrate(float knownGrams) {
+    if (isConnected && knownGrams > 0) calPending = knownGrams;
+}
+
+// Zero on the current reading straight away, then refine over ~0.5 s if nothing is moving.
+void Scale::startTare() {
+    tarePending = false;
+    float w = currentWeight;
+    offset += (double)w * calibrationFactor;
+    shiftReadings(-w);
+    tareLeft = fastRate() ? 32 : 5;
+    tareSum = 0;
+    tareMin = LONG_MAX;
+    tareMax = LONG_MIN;
+}
+
+void Scale::stepTare(long raw) {
+    tareSum += raw;
+    tareMin = min(tareMin, raw);
+    tareMax = max(tareMax, raw);
+    if (--tareLeft > 0) return;
+    int n = fastRate() ? 32 : 5;
+    if ((tareMax - tareMin) / calibrationFactor < 0.08f) {
+        double refined = tareSum / n;
+        float correction = (float)((refined - offset) / calibrationFactor);
+        offset = refined;
+        shiftReadings(-correction);
     }
 }
 
-void Scale::tare(uint8_t times) {
-    if (!isConnected) {
-        Serial.println("Cannot tare: HX711 not connected");
+void Scale::stepCalibration(long raw) {
+    calSum += raw;
+    if (--calLeft > 0) return;
+    int n = fastRate() ? 40 : 10;
+    float factor = (float)((calSum / n - offset) / calGrams);
+    if (fabsf(factor) > 1.0f) {
+        set_scale(factor);
+        initializeSamples(toGrams(raw));
+        currentWeight = toGrams(raw);
+        Serial.printf("Calibrated: factor %.3f\n", factor);
+    }
+}
+
+void Scale::shiftReadings(float grams) {
+    for (int i = 0; i < MAX_SAMPLES; i++) readings[i] += grams;
+    currentWeight += grams;
+    if (flowRatePtr) flowRatePtr->shift(grams);
+}
+
+int Scale::scaled(int samples) const {
+    int n = fastRate() ? samples * 4 : samples;
+    return constrain(n, 1, MAX_SAMPLES);
+}
+
+void Scale::filter(float grams, uint32_t now) {
+    if (!samplesInitialized) {
+        initializeSamples(grams);
+        currentWeight = grams;
+        currentFilterState = STABLE;
         return;
     }
-    
-    // Pause flow rate calculation to prevent tare operation from affecting flow rate
-    if (flowRatePtr != nullptr) {
-        flowRatePtr->pauseCalculation();
+    readings[readingIndex] = grams;
+    readingIndex = (readingIndex + 1) % MAX_SAMPLES;
+
+    float change = fabsf(grams - currentWeight);
+    bool active = change > brewingThreshold;
+    switch (currentFilterState) {
+    case STABLE:
+        if (active) { currentFilterState = BREWING; lastBrewingActivity = now; }
+        break;
+    case BREWING:
+        if (active) lastBrewingActivity = now;
+        else if (now - lastBrewingActivity > stabilityTimeout) currentFilterState = TRANSITIONING;
+        break;
+    case TRANSITIONING:
+        if (active) { currentFilterState = BREWING; lastBrewingActivity = now; }
+        else if (now - lastBrewingActivity > stabilityTimeout * 2) currentFilterState = STABLE;
+        break;
     }
-    
-    Serial.println("Taring scale...");
-    hx711.tare(times);
-    Serial.println("Tare complete");
-    
-    // Reset smart filter state after taring - return to stable mode
-    currentFilterState = STABLE;
-    lastBrewingActivity = 0;
-    currentWeight = 0.0f;
-    lastStableWeight = 0.0f;
-    
-    // Reinitialize sample buffer
-    samplesInitialized = false;
-    Serial.println("Smart filter reset to STABLE state");
-    
-    // Resume flow rate calculation after a short delay to ensure stable readings
-    if (flowRatePtr != nullptr) {
-        delay(100); // Short delay to let scale stabilize
-        flowRatePtr->resumeCalculation();
+
+    float filtered = currentFilterState == BREWING ? medianFilter(scaled(medianSamples))
+                                                   : averageFilter(scaled(averageSamples));
+
+    // A cup going on or off should show straight away, not after the filter catches up.
+    if (change > 5.0f) {
+        filtered = grams;
+        initializeSamples(grams);
+        if (currentFilterState == STABLE) { currentFilterState = BREWING; lastBrewingActivity = now; }
     }
+    currentWeight = filtered;
 }
 
 void Scale::set_scale(float factor) {
-    // Only save if the calibration factor actually changed
-    if (calibrationFactor != factor) {
+    if (calibrationFactor != factor && factor != 0) {
         calibrationFactor = factor;
-        hx711.set_scale(calibrationFactor);
         saveCalibration();
     }
+}
+
+long Scale::getRawValue() {
+    return isConnected ? (long)(lastRaw - offset) : 0;
 }
 
 void Scale::saveCalibration() {
@@ -148,197 +194,43 @@ void Scale::loadCalibration() {
     preferences.end();
 }
 
-float Scale::getWeight() {
-    // Return 0 if HX711 is not connected
-    if (!isConnected) {
-        return 0.0f;
-    }
-    
-    static unsigned long lastReadTime = 0;
-    unsigned long currentTime = millis();
-    
-    // Read at 50Hz (every 20ms) for good responsiveness
-    if (currentTime - lastReadTime < 20) {
-        return currentWeight;
-    }
-    lastReadTime = currentTime;
-
-    // Check if HX711 is ready before attempting to read
-    if (!hx711.is_ready()) {
-        return currentWeight;  // Return last known value if not ready
-    }
-    
-    float rawReading = hx711.get_units(1);
-    
-    // Handle NaN or invalid readings
-    if (isnan(rawReading)) {
-        return currentWeight;
-    }
-    
-    // Initialize sample buffer on first valid reading
-    if (!samplesInitialized) {
-        initializeSamples(rawReading);
-        currentWeight = rawReading;
-        lastStableWeight = rawReading;
-        currentFilterState = STABLE;
-        return currentWeight;
-    }
-    
-    // Store reading in circular buffer
-    readings[readingIndex] = rawReading;
-    readingIndex = (readingIndex + 1) % MAX_SAMPLES;
-    
-    // Smart filtering based on brewing activity detection
-    float weightChange = abs(rawReading - currentWeight);
-    bool brewingDetected = false;
-    
-    // Detect brewing activity using configurable threshold
-    if (currentFilterState == STABLE) {
-        // Check if weight change exceeds brewing threshold
-        if (weightChange > brewingThreshold) {
-            brewingDetected = true;
-            currentFilterState = BREWING;
-            lastBrewingActivity = currentTime;
-        }
-    } else if (currentFilterState == BREWING) {
-        // Continue monitoring for brewing activity
-        if (weightChange > brewingThreshold) {
-            brewingDetected = true;
-            lastBrewingActivity = currentTime;
-        } else {
-            // Check if we should transition to stable
-            if (currentTime - lastBrewingActivity > stabilityTimeout) {
-                currentFilterState = TRANSITIONING;
-            }
-        }
-    } else if (currentFilterState == TRANSITIONING) {
-        // In transition phase - verify stability
-        if (weightChange > brewingThreshold) {
-            // Activity detected again - back to brewing
-            brewingDetected = true;
-            currentFilterState = BREWING;
-            lastBrewingActivity = currentTime;
-        } else if (currentTime - lastBrewingActivity > stabilityTimeout * 2) {
-            // Extended stability confirmed - switch to stable mode
-            currentFilterState = STABLE;
-            lastStableWeight = currentWeight;
-        }
-    }
-    
-    // Apply appropriate filter based on current state
-    float filteredWeight;
-    switch (currentFilterState) {
-        case BREWING:
-            // Use median filter during brewing for noise rejection
-            filteredWeight = medianFilter(medianSamples);
-            break;
-        case STABLE:
-        case TRANSITIONING:
-            // Use average filter for stable readings - smoother and faster
-            filteredWeight = averageFilter(averageSamples);
-            break;
-    }
-    
-    // Handle rapid changes (>5g) with immediate response regardless of filter state
-    if (weightChange > 5.0f) {
-        filteredWeight = rawReading;
-        // Reset sample buffer for immediate response
-        initializeSamples(rawReading);
-        // Update state appropriately
-        if (currentFilterState == STABLE) {
-            currentFilterState = BREWING;
-            lastBrewingActivity = currentTime;
-        }
-    }
-    
-    currentWeight = filteredWeight;
-    return currentWeight;
-}
-
-float Scale::getCurrentWeight() {
-    return currentWeight;
-}
-
-long Scale::getRawValue() {
-    if (!isConnected) {
-        return 0;  // Return 0 if HX711 not connected
-    }
-    return hx711.get_value(1); // Get raw value from HX711
-}
-
 void Scale::initializeSamples(float initialValue) {
-    for (int i = 0; i < MAX_SAMPLES; i++) {
-        readings[i] = initialValue;
-    }
+    for (int i = 0; i < MAX_SAMPLES; i++) readings[i] = initialValue;
     samplesInitialized = true;
 }
 
 float Scale::medianFilter(int samples) {
-    if (samples > MAX_SAMPLES) samples = MAX_SAMPLES;
-    
-    // Copy recent readings
-    float temp[samples];
-    for (int i = 0; i < samples; i++) {
-        int idx = (readingIndex - 1 - i + MAX_SAMPLES) % MAX_SAMPLES;
-        temp[i] = readings[idx];
+    float temp[MAX_SAMPLES];
+    for (int i = 0; i < samples; i++) temp[i] = readings[(readingIndex - 1 - i + MAX_SAMPLES) % MAX_SAMPLES];
+    for (int i = 1; i < samples; i++) {
+        float v = temp[i];
+        int j = i - 1;
+        while (j >= 0 && temp[j] > v) { temp[j + 1] = temp[j]; j--; }
+        temp[j + 1] = v;
     }
-    
-    // Simple bubble sort for median (efficient for small arrays)
-    for (int i = 0; i < samples - 1; i++) {
-        for (int j = 0; j < samples - i - 1; j++) {
-            if (temp[j] > temp[j + 1]) {
-                float swap = temp[j];
-                temp[j] = temp[j + 1];
-                temp[j + 1] = swap;
-            }
-        }
-    }
-    return temp[samples / 2]; // Return median
+    return samples % 2 ? temp[samples / 2] : 0.5f * (temp[samples / 2 - 1] + temp[samples / 2]);
 }
 
 float Scale::averageFilter(int samples) {
-    if (samples > MAX_SAMPLES) samples = MAX_SAMPLES;
-    
     float sum = 0;
-    int validSamples = 0;
-    
-    // Calculate average of recent samples
-    for (int i = 0; i < samples; i++) {
-        int idx = (readingIndex - 1 - i + MAX_SAMPLES) % MAX_SAMPLES;
-        sum += readings[idx];
-        validSamples++;
-    }
-    
-    return sum / validSamples; // Return simple average without additional smoothing
+    for (int i = 0; i < samples; i++) sum += readings[(readingIndex - 1 - i + MAX_SAMPLES) % MAX_SAMPLES];
+    return sum / samples;
 }
 
-// Filter parameter setters with validation
 void Scale::setBrewingThreshold(float threshold) {
-    if (threshold >= 0.05f && threshold <= 1.0f) { // Reasonable bounds
-        brewingThreshold = threshold;
-        saveFilterSettings();
-    }
+    if (threshold >= 0.05f && threshold <= 1.0f) { brewingThreshold = threshold; saveFilterSettings(); }
 }
 
 void Scale::setStabilityTimeout(unsigned long timeout) {
-    if (timeout >= 500 && timeout <= 10000) { // 0.5-10 seconds
-        stabilityTimeout = timeout;
-        saveFilterSettings();
-    }
+    if (timeout >= 500 && timeout <= 10000) { stabilityTimeout = timeout; saveFilterSettings(); }
 }
 
 void Scale::setMedianSamples(int samples) {
-    if (samples >= 1 && samples <= MAX_SAMPLES) {
-        medianSamples = samples;
-        saveFilterSettings();
-    }
+    if (samples >= 1 && samples <= 10) { medianSamples = samples; saveFilterSettings(); }
 }
 
 void Scale::setAverageSamples(int samples) {
-    if (samples >= 1 && samples <= MAX_SAMPLES) {
-        averageSamples = samples;
-        saveFilterSettings();
-    }
+    if (samples >= 1 && samples <= 10) { averageSamples = samples; saveFilterSettings(); }
 }
 
 void Scale::saveFilterSettings() {
@@ -348,26 +240,24 @@ void Scale::saveFilterSettings() {
     preferences.putInt("median_samples", medianSamples);
     preferences.putInt("avg_samples", averageSamples);
     preferences.end();
-    Serial.println("Filter settings saved to EEPROM");
 }
 
 void Scale::loadFilterSettings() {
-    // Load with sensible defaults
     brewingThreshold = preferences.getFloat("brew_thresh", 0.15f);
     stabilityTimeout = preferences.getULong("stab_timeout", 2000);
     medianSamples = preferences.getInt("median_samples", 3);
-    averageSamples = preferences.getInt("avg_samples", 2); // Reduced for faster response
+    averageSamples = preferences.getInt("avg_samples", 2);
 }
 
-void Scale::setFlowRatePtr(FlowRate* flowRatePtr) {
-    this->flowRatePtr = flowRatePtr;
+void Scale::setFlowRatePtr(FlowRate* p) {
+    flowRatePtr = p;
 }
 
 String Scale::getFilterState() const {
     switch (currentFilterState) {
-        case STABLE: return "STABLE";
-        case BREWING: return "BREWING";
-        case TRANSITIONING: return "TRANSITIONING";
-        default: return "UNKNOWN";
+    case STABLE: return "STABLE";
+    case BREWING: return "BREWING";
+    case TRANSITIONING: return "TRANSITIONING";
     }
+    return "UNKNOWN";
 }

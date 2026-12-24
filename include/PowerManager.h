@@ -4,10 +4,10 @@
 #include <Arduino.h>
 #include <esp_sleep.h>
 #include <Preferences.h>
-#include <functional>
 #include <math.h>
 
-class Display; // Forward declaration
+class Display;
+class Brew;
 
 class PowerManager {
 public:
@@ -19,14 +19,8 @@ public:
     bool isSleepTouchPressed();
     void setDisplay(Display* display);
     
-    // Timer control for TIME mode
+    void setBrew(Brew* b) { brew = b; }
     void handleTimerControl();
-    void resetTimerState(); // Reset timer state to sync with auto mode
-
-    // Register callbacks that fire when the timer starts or stops
-    // Used by main.cpp to forward events to SmbComms without a hard dependency
-    void setRelayOnCallback(std::function<void()> cb)  { _relayOnCb  = cb; }
-    void setRelayOffCallback(std::function<void()> cb) { _relayOffCb = cb; }
 
     // Auto-sleep feature
     void notifyWeight(float weight);
@@ -53,20 +47,11 @@ private:
     bool cancelledRecently;
     unsigned long cancelTime;
     
-    // Timer control state
-    enum class TimerState {
-        STOPPED = 0,
-        RUNNING = 1,
-        PAUSED = 2
-    };
-    TimerState timerState;
+    Brew* brew = nullptr;
     unsigned long lastTimerControlTime;
     
     void handleSleepTouch();
     void showSleepCountdown(int seconds);
-
-    std::function<void()> _relayOnCb;
-    std::function<void()> _relayOffCb;
 
     // Auto-sleep state
     bool          _autoSleepEnabled;

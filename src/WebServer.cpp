@@ -1,6 +1,7 @@
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
 #include "WebServer.h"
+#include "Brew.h"
 #include "Scale.h"
 #include "WiFiManager.h"
 #include <Preferences.h>
@@ -108,7 +109,7 @@ AsyncWebServer server(80);
  * Response: {"weight":45.23,"flowrate":2.15}
  */
 
-void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothScale, Display &display, BatteryMonitor &battery, SmbComms &smb, PowerManager &powerManager) {
+void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothScale, Display &display, BatteryMonitor &battery, SmbComms &smb, PowerManager &powerManager, Brew &brew) {
   if (!LittleFS.begin()) {
     Serial.println();
     Serial.println("=====================================");
@@ -138,7 +139,7 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   getStoredSSID();            // This will cache WiFi credentials
 
   // Register API route first
-  server.on("/api/dashboard", HTTP_GET, [&scale, &flowRate, &display, &battery, &bluetoothScale](AsyncWebServerRequest *request) {
+  server.on("/api/dashboard", HTTP_GET, [&scale, &flowRate, &brew, &battery, &bluetoothScale](AsyncWebServerRequest *request) {
     String json = "{";
     json += "\"weight\":" + String(scale.getCurrentWeight(), 2) + ",";
     json += "\"flowrate\":" + String(flowRate.getFlowRate(), 1) + ",";
@@ -148,31 +149,18 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     // Always show unified mode
     json += "\"mode\":\"UNIFIED\",";
     
-    // Add timer information
-    unsigned long elapsedTime = display.getElapsedTime();
-    if (elapsedTime > 0 || display.isTimerRunning()) {
-      unsigned long minutes = elapsedTime / 60000;
-      unsigned long seconds = (elapsedTime % 60000) / 1000;
-      unsigned long milliseconds = elapsedTime % 1000;
-      json += "\"timer_running\":" + String(display.isTimerRunning() ? "true" : "false") + ",";
-      json += "\"timer_elapsed\":" + String(elapsedTime) + ",";
-      json += "\"timer_display\":\"" + String(minutes) + ":" + 
-              (seconds < 10 ? "0" : "") + String(seconds) + "." + 
-              (milliseconds < 100 ? (milliseconds < 10 ? "00" : "0") : "") + String(milliseconds) + "\",";
-      
-      // Add timer average flow rate
-      if (flowRate.hasTimerAverage()) {
-        json += "\"timer_avg_flowrate\":" + String(flowRate.getTimerAverageFlowRate(), 2);
-      } else {
-        json += "\"timer_avg_flowrate\":null";
-      }
-    } else {
-      json += "\"timer_running\":false,";
-      json += "\"timer_elapsed\":0,";
-      json += "\"timer_display\":\"0:00.000\",";
-      json += "\"timer_avg_flowrate\":null";
-    }
-    
+    unsigned long elapsedTime = brew.elapsedMs();
+    unsigned long minutes = elapsedTime / 60000;
+    unsigned long seconds = (elapsedTime % 60000) / 1000;
+    unsigned long milliseconds = elapsedTime % 1000;
+    char timerText[16];
+    snprintf(timerText, sizeof timerText, "%lu:%02lu.%03lu", minutes, seconds, milliseconds);
+    json += "\"timer_running\":" + String(brew.running() ? "true" : "false") + ",";
+    json += "\"timer_elapsed\":" + String(elapsedTime) + ",";
+    json += "\"timer_display\":\"" + String(timerText) + "\",";
+    float avg = brew.averageFlow();
+    json += "\"timer_avg_flowrate\":" + (avg > 0 ? String(avg, 2) : String("null"));
+
     // Add battery information
     json += ",\"battery_voltage\":" + String(battery.getBatteryVoltage(), 2);
     json += ",\"battery_percentage\":" + String(battery.getBatteryPercentage());
@@ -197,22 +185,19 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     request->send(200, "application/json", json);
   });
 
-  // Timer control endpoints
-  server.on("/api/timer/start", HTTP_POST, [&display, &smb](AsyncWebServerRequest *request) {
-    display.startTimer();
-    smb.sendRelayOn();
+  // A start from the web page is a deliberate press, so it may switch a paired StopMyBru on.
+  server.on("/api/timer/start", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
+    brew.request(Brew::REQ_START_PUMP);
     request->send(200, "text/plain", "Timer started");
   });
 
-  server.on("/api/timer/stop", HTTP_POST, [&display, &smb](AsyncWebServerRequest *request) {
-    display.stopTimer();
-    smb.sendRelayOff();
+  server.on("/api/timer/stop", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
+    brew.request(Brew::REQ_STOP);
     request->send(200, "text/plain", "Timer stopped");
   });
 
-  server.on("/api/timer/reset", HTTP_POST, [&display, &smb](AsyncWebServerRequest *request) {
-    display.resetTimer();
-    smb.sendRelayOff();
+  server.on("/api/timer/reset", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
+    brew.request(Brew::REQ_RESET);
     request->send(200, "text/plain", "Timer reset");
   });
 
@@ -331,16 +316,9 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     request->send(200, "application/json", json);
   });
 
-  server.on("/api/tare", HTTP_POST, [&scale, &display, &flowRate](AsyncWebServerRequest *request){
-    scale.tare(20);
-    
-    // Reset timer when taring (prepare for fresh brew)
-    display.resetTimer();
-    
-    // Reset flow rate averaging for fresh brew measurement
-    flowRate.resetTimerAveraging();
-    
-    request->send(200, "text/plain", "Scale tared! Timer and flow rate reset for fresh brew.");
+  server.on("/api/tare", HTTP_POST, [&brew](AsyncWebServerRequest *request){
+    brew.request(Brew::REQ_TARE);
+    request->send(200, "text/plain", "Scale tared");
   });
 
   server.on("/api/set-calibrationfactor", HTTP_POST, [&scale](AsyncWebServerRequest *request){
@@ -359,13 +337,9 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     if (request->hasParam("knownWeight", true)) {
       String value = request->getParam("knownWeight", true)->value();
       float knownWeight = value.toFloat();
-      // Read raw value from the scale (uncalibrated)
-      long raw = scale.getRawValue();
-      if (knownWeight > 0 && raw != 0) {
-        float newCalibrationFactor = (float)raw / knownWeight;
-        scale.set_scale(newCalibrationFactor);
-        Serial.printf("Calibration complete. New factor: %.6f\n", newCalibrationFactor);
-        request->send(200, "text/plain", "Scale calibrated! New factor: " + String(newCalibrationFactor, 6));
+      if (knownWeight > 0 && scale.isHX711Connected()) {
+        scale.calibrate(knownWeight);
+        request->send(200, "text/plain", "Calibrating with " + String(knownWeight, 1) + " g");
       } else {
         request->send(400, "text/plain", "Invalid known weight or scale reading");
       }
@@ -391,8 +365,7 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
 
   server.on("/api/wifi-creds", HTTP_GET, [](AsyncWebServerRequest *request) {
     String ssid = getStoredSSID();
-    String password = getStoredPassword();
-    String json = "{\"ssid\":\"" + ssid + "\",\"password\":\"" + password + "\"}";
+    String json = "{\"ssid\":\"" + ssid + "\",\"password_set\":" + (getStoredPassword().length() ? "true" : "false") + "}";
     request->send(200, "application/json", json);
   });
 
@@ -421,6 +394,17 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     } else {
       request->send(400, "text/plain", "Missing SSID or password");
     }
+  });
+
+  server.on("/api/hotspot", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->send(200, "application/json", String("{\"password_set\":") + (hasHotspotPassword() ? "true" : "false") + "}");
+  });
+
+  // Takes effect the next time the hotspot starts. Blank removes the password.
+  server.on("/api/hotspot", HTTP_POST, [](AsyncWebServerRequest *request) {
+    String pass = request->hasParam("password", true) ? request->getParam("password", true)->value() : "";
+    if (setHotspotPassword(pass)) request->send(200, "text/plain", pass.length() ? "Hotspot password set" : "Hotspot is open");
+    else request->send(400, "text/plain", "Use 8 to 63 characters, or leave blank for an open hotspot");
   });
 
   server.on("/api/wifi-creds", HTTP_DELETE, [](AsyncWebServerRequest *request) {
@@ -608,15 +592,13 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   server.on("/api/settings", HTTP_GET, [&powerManager](AsyncWebServerRequest *request) {
     // Get WiFi credentials (from cache)
     String ssid = getStoredSSID();
-    String password = getStoredPassword();
-    
     // Get decimal setting (from cache)
     int decimals = getCachedDecimals();
     
     // Combine into single JSON response including auto-sleep settings
     String json = "{";
     json += "\"ssid\":\"" + ssid + "\",";
-    json += "\"password\":\"" + password + "\",";
+    json += "\"password_set\":" + String(getStoredPassword().length() ? "true" : "false") + ",";
     json += "\"decimals\":" + String(decimals) + ",";
     json += "\"autoSleepEnabled\":" + String(powerManager.getAutoSleepEnabled() ? "true" : "false") + ",";
     json += "\"autoSleepTime\":" + String(powerManager.getAutoSleepTime()) + ",";

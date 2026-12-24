@@ -5,7 +5,7 @@
 #include <NimBLEUtils.h>
 #include "Scale.h"
 
-class Display; // Forward declaration
+class Brew;
 
 enum class WeighMyBruMessageType : uint8_t {
   SYSTEM = 0x0A,
@@ -27,7 +27,7 @@ public:
     void begin(Scale* scale);
     void begin();  // Initialize without scale reference
     void setScale(Scale* scale);  // Set scale reference later
-    void setDisplay(Display* display); // Set display reference for timer control
+    void setBrew(Brew* b) { brew = b; }
     void end();
     void update();
     bool isConnected();
@@ -46,7 +46,7 @@ public:
 
 private:
     Scale* scale;
-    Display* display; // Reference to display for timer control
+    Brew* brew = nullptr;
     NimBLEServer* server;
     NimBLEService* service;
     NimBLECharacteristic* weightCharacteristic;          // Bean Conqueror (simple float)

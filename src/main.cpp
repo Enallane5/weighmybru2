@@ -20,6 +20,7 @@
 #include "BoardConfig.h"
 #include "Version.h"
 #include "SmbComms.h"
+#include "Brew.h"
 
 // Board-specific pin configuration
 uint8_t dataPin = HX711_DATA_PIN;     // HX711 Data pin
@@ -33,11 +34,12 @@ float calibrationFactor = 4195.712891;
 Scale scale(dataPin, clockPin, calibrationFactor);
 FlowRate flowRate;
 BluetoothScale bluetoothScale;
-TouchSensor touchSensor(touchPin, &scale);
+SmbComms smbComms;
+Brew brew(scale, flowRate, smbComms);
+TouchSensor touchSensor(touchPin, &brew);
 Display oledDisplay(sdaPin, sclPin, &scale, &flowRate);
 PowerManager powerManager(sleepTouchPin, &oledDisplay);
 BatteryMonitor batteryMonitor(batteryPin);
-SmbComms smbComms;
 
 void setup() {
   Serial.begin(115200);
@@ -64,6 +66,7 @@ void setup() {
   if (digitalRead(touchPin) == HIGH) {
     Serial.println("FACTORY RESET: Touch pin held during boot - clearing WiFi credentials");
     clearWiFiCredentials();
+    setHotspotPassword("");
     delay(1000);
   }
   
@@ -167,8 +170,9 @@ void setup() {
     oledDisplay.setBluetoothScale(&bluetoothScale);
   }
   
-  // Set display reference in bluetooth for timer control
-  bluetoothScale.setDisplay(&oledDisplay);
+  bluetoothScale.setBrew(&brew);
+  oledDisplay.setBrew(&brew);
+  powerManager.setBrew(&brew);
   
   // Set power manager reference in display for timer state synchronization (if display available)
   if (oledDisplay.isConnected()) {
@@ -224,17 +228,12 @@ void setup() {
     touchSensor.setDisplay(&oledDisplay);
   }
   
-  // Link flow rate to touch sensor for averaging reset on tare
-  touchSensor.setFlowRate(&flowRate);
 
   // Initialise StopMyBru ESP-NOW link (after WiFi is up)
   smbComms.begin();
 
-  // Wire timer start/stop events to StopMyBru relay
-  powerManager.setRelayOnCallback( [](){ smbComms.sendRelayOn();  });
-  powerManager.setRelayOffCallback([](){ smbComms.sendRelayOff(); });
-
-  setupWebServer(scale, flowRate, bluetoothScale, oledDisplay, batteryMonitor, smbComms, powerManager);
+  brew.begin();
+  setupWebServer(scale, flowRate, bluetoothScale, oledDisplay, batteryMonitor, smbComms, powerManager, brew);
   
   // CRITICAL: After full initialization, check if WiFi should be disabled
   // This exactly replicates the tare button scenario: WiFi started, then disabled
@@ -256,21 +255,22 @@ void setup() {
 }
 
 void loop() {
-  static unsigned long lastWeightUpdate = 0;
   static unsigned long lastWiFiCheck = 0;
   static unsigned long lastDisplayUpdate = 0;
-  
-  // Update weight at reduced frequency for power optimization
-  if (millis() - lastWeightUpdate >= 50) { // Reduced from 20ms to 50ms (20Hz from 50Hz)
-    float weight = scale.getWeight();
-    flowRate.update(weight);
-    // Broadcast live weight to StopMyBru relay module (no-op if not paired)
-    smbComms.sendWeightUpdate(weight);
-    // Notify auto-sleep timer of current weight
+  static unsigned long lastSmbUpdate = 0;
+
+  if (scale.update()) {
+    float weight = scale.getCurrentWeight();
+    flowRate.update(weight, scale.sampleTime());
+    brew.onReading(weight, flowRate.getFlowRate(), scale.sampleTime());
     powerManager.notifyWeight(weight);
-    lastWeightUpdate = millis();
+    if (millis() - lastSmbUpdate >= 50) {
+      smbComms.sendWeightUpdate(weight);
+      lastSmbUpdate = millis();
+    }
   }
-  
+  brew.loop();
+
   static unsigned long lastBLEUpdate = 0;
   
   // Check WiFi status every 30 seconds for debugging
@@ -306,6 +306,6 @@ void loop() {
     lastDisplayUpdate = millis();
   }
   
-  // Increased delay for better power efficiency while maintaining responsiveness
-  delay(10); // Optimized delay: 10ms for good responsiveness with power savings
+  // Short enough not to miss a sample at 80 SPS (one every 12.5 ms).
+  delay(2);
 }

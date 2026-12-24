@@ -3,45 +3,35 @@
 
 #include <Arduino.h>
 
-class Scale; // Forward declaration
-class Display; // Forward declaration
-class FlowRate; // Forward declaration
+class Brew;
+class Display;
 
+// Tare pad: tap to tare, hold 0.5 s for the status page, hold 5 s to toggle WiFi.
 class TouchSensor {
 public:
-    TouchSensor(uint8_t touchPin, Scale* scale);
+    TouchSensor(uint8_t touchPin, Brew* brew);
     void begin();
     void update();
-    void setTouchThreshold(uint16_t threshold);
-    uint16_t getTouchValue();
     bool isTouched();
-    void setDisplay(Display* display); // Set display reference
-    void setFlowRate(FlowRate* flowRate); // Set flow rate reference
-    
+    void setDisplay(Display* display) { displayPtr = display; }
+
 private:
     uint8_t touchPin;
-    Scale* scalePtr;
-    Display* displayPtr;
-    FlowRate* flowRatePtr;
-    uint16_t touchThreshold;
-    bool lastTouchState;
-    unsigned long lastTouchTime;
-    unsigned long touchStartTime;
-    unsigned long debounceDelay;
-    bool longPressDetected;
-    
-    // Delayed tare functionality for mounted touch sensors
-    bool delayedTarePending;
-    unsigned long delayedTareTime;
-    static const unsigned long TARE_DELAY = 1500; // 1.5 seconds delay after touch release
-    static const unsigned long WIFI_TOGGLE_DURATION = 5000; // 5 seconds for WiFi toggle (longer than status page)
-    
-    void handleTouch();
-    void scheduleDelayedTare();
-    void checkDelayedTare();
-    void handleLongPress();
-    void handleStatusPageToggle(); // Handle status page toggle on medium press
-    void handleWiFiToggle(); // Handle WiFi toggle on long press (5 seconds)
+    Brew* brewPtr;
+    Display* displayPtr = nullptr;
+    bool lastTouchState = false;
+    unsigned long lastTouchTime = 0;
+    unsigned long touchStartTime = 0;
+    bool longPressDetected = false;
+    bool tarePending = false;
+    unsigned long tareAt = 0;
+
+    static const unsigned long DEBOUNCE = 200;
+    // The pad is often mounted on the platform, so wait for the finger to leave before taring.
+    static const unsigned long TARE_DELAY = 1500;
+    static const unsigned long WIFI_TOGGLE_DURATION = 5000;
+
+    void handleWiFiToggle();
 };
 
 #endif

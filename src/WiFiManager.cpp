@@ -58,7 +58,30 @@ const unsigned long FILESYSTEM_ERROR_COOLDOWN = 30000; // Show error message eve
 
 // AP credentials
 const char* ap_ssid = "WeighMyBru-AP";
-const char* ap_password = "";
+
+// Blank means an open hotspot, as before. A password can be set from the settings page.
+static String apPassword() {
+    Preferences p;
+    String pass;
+    if (p.begin("hotspot", true)) {
+        pass = p.getString("pass", "");
+        p.end();
+    }
+    return pass.length() >= 8 ? pass : String();
+}
+
+bool setHotspotPassword(const String& pass) {
+    if (pass.length() && (pass.length() < 8 || pass.length() > 63)) return false;
+    Preferences p;
+    if (!p.begin("hotspot", false)) return false;
+    p.putString("pass", pass);
+    p.end();
+    return true;
+}
+
+bool hasHotspotPassword() {
+    return apPassword().length() > 0;
+}
 
 // WiFi Power Management State
 static bool wifiEnabled = true; // WiFi enabled by default
@@ -380,7 +403,7 @@ void setupWiFiForced() {
     
     // Try channel 6 first (most common and widely supported)
     // Reduced max clients from 4 to 2 for lower power consumption
-    apStarted = WiFi.softAP(ap_ssid, ap_password, 6, false, 2); // Channel 6, broadcast SSID, max 2 clients
+    apStarted = WiFi.softAP(ap_ssid, apPassword().c_str(), 6, false, 2); // Channel 6, broadcast SSID, max 2 clients
     
     if (apStarted) {
         // Apply AP-specific power optimizations to reduce battery consumption
@@ -389,7 +412,7 @@ void setupWiFiForced() {
         Serial.println("AP started successfully on channel 6 (power optimized)");
     } else {
         Serial.println("Channel 6 failed, trying channel 1...");
-        apStarted = WiFi.softAP(ap_ssid, ap_password, 1, false, 2); // Channel 1, broadcast SSID, max 2 clients
+        apStarted = WiFi.softAP(ap_ssid, apPassword().c_str(), 1, false, 2); // Channel 1, broadcast SSID, max 2 clients
         
         if (apStarted) {
             // Apply AP-specific power optimizations
@@ -397,7 +420,7 @@ void setupWiFiForced() {
             Serial.println("AP started successfully on channel 1 (power optimized)");
         } else {
             Serial.println("Channel 1 failed, trying default settings...");
-            apStarted = WiFi.softAP(ap_ssid); // Simplest possible configuration
+            apStarted = WiFi.softAP(ap_ssid, apPassword().c_str()); // Simplest possible configuration
             if (apStarted) {
                 Serial.println("AP started with default settings");
                 // Still apply power optimization even with default settings
@@ -611,7 +634,7 @@ void switchToAPMode() {
     
     // Restart AP with power-optimized settings 
     Serial.println("Starting AP broadcast (power optimized)...");
-    bool apStarted = WiFi.softAP(ap_ssid, ap_password, 6, false, 2); // Reduced to 2 clients for power savings
+    bool apStarted = WiFi.softAP(ap_ssid, apPassword().c_str(), 6, false, 2); // Reduced to 2 clients for power savings
     
     if (apStarted) {
         // Apply AP-specific power optimizations for battery efficiency 
@@ -632,7 +655,7 @@ void switchToAPMode() {
         Serial.println("CRITICAL: Failed to restart AP mode!");
         Serial.println("Retrying with minimal settings...");
         // Try with minimal settings as fallback
-        if (WiFi.softAP(ap_ssid)) {
+        if (WiFi.softAP(ap_ssid, apPassword().c_str())) {
             Serial.println("AP started with minimal settings");
             setupmDNS();
         } else {

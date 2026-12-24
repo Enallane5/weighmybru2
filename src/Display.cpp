@@ -6,12 +6,12 @@
 #include "BatteryMonitor.h"
 #include <WiFi.h>
 #include "WiFiManager.h"
+#include "Brew.h"
 
 Display::Display(uint8_t sdaPin, uint8_t sclPin, Scale* scale, FlowRate* flowRate)
     : sdaPin(sdaPin), sclPin(sclPin), scalePtr(scale), flowRatePtr(flowRate), bluetoothPtr(nullptr), powerManagerPtr(nullptr), batteryPtr(nullptr), wifiManagerPtr(nullptr),
       messageStartTime(0), messageDuration(2000), showingMessage(false), 
-      timerStartTime(0), timerPausedTime(0), timerRunning(false), timerPaused(false),
-      lastFlowRate(0.0), showingStatusPage(false), statusPageStartTime(0) {
+      showingStatusPage(false), statusPageStartTime(0) {
     display = new Adafruit_SSD1306(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 }
 
@@ -970,67 +970,8 @@ void Display::showWeightWithFlowAndTimer(float weight) {
     display->display();
 }
 
-// Timer management methods
-void Display::startTimer() {
-    if (!timerRunning) {
-        // Fresh start
-        timerStartTime = millis();
-        timerRunning = true;
-        timerPaused = false;
-        
-        // Start flow rate averaging when timer starts
-        if (flowRatePtr != nullptr) {
-            flowRatePtr->startTimerAveraging();
-        }
-    } else if (timerPaused) {
-        // Resume from paused state
-        timerStartTime = millis() - timerPausedTime;
-        timerPaused = false;
-        
-        // Resume flow rate averaging when timer resumes
-        if (flowRatePtr != nullptr) {
-            flowRatePtr->startTimerAveraging();
-        }
-    }
-    // If timer is already running and not paused, do nothing
-}
-
-void Display::stopTimer() {
-    if (timerRunning && !timerPaused) {
-        timerPausedTime = millis() - timerStartTime;
-        timerPaused = true;
-        
-        // Stop flow rate averaging when timer stops
-        if (flowRatePtr != nullptr) {
-            flowRatePtr->stopTimerAveraging();
-        }
-    }
-}
-
-void Display::resetTimer() {
-    timerStartTime = 0;
-    timerPausedTime = 0;
-    timerRunning = false;
-    timerPaused = false;
-    
-    // Reset flow rate averaging when timer is reset
-    if (flowRatePtr != nullptr) {
-        flowRatePtr->resetTimerAveraging();
-    }
-}
-
-bool Display::isTimerRunning() const {
-    return timerRunning && !timerPaused;
-}
-
 float Display::getTimerSeconds() const {
-    if (!timerRunning) {
-        return 0.0;
-    } else if (timerPaused) {
-        return timerPausedTime / 1000.0;
-    } else {
-        return (millis() - timerStartTime) / 1000.0;
-    }
+    return brew ? brew->seconds() : 0.0f;
 }
 
 void Display::showStatusPage() {
@@ -1102,15 +1043,5 @@ void Display::toggleStatusPage() {
         Serial.println("Showing status page");
     } else {
         Serial.println("Returning to main display");
-    }
-}
-
-unsigned long Display::getElapsedTime() const {
-    if (!timerRunning) {
-        return 0;
-    } else if (timerPaused) {
-        return timerPausedTime;
-    } else {
-        return millis() - timerStartTime;
     }
 }

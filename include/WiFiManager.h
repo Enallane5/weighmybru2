@@ -39,4 +39,7 @@ bool loadWiFiEnabledState(); // Load WiFi enabled state from preferences
 void saveWiFiEnabledState(bool enabled); // Save WiFi enabled state to preferences
 void resetWiFiEnabledState(); // Clear WiFi state from all storage (debug function)
 
+bool setHotspotPassword(const String& pass);
+bool hasHotspotPassword();
+
 #endif

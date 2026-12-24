@@ -27,3 +27,5 @@ void toggleWiFi() { wifiOn = !wifiOn; }
 bool loadWiFiEnabledState() { return true; }
 void saveWiFiEnabledState(bool e) { wifiOn = e; }
 void resetWiFiEnabledState() {}
+bool setHotspotPassword(const String&) { return true; }
+bool hasHotspotPassword() { return false; }

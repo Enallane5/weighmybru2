@@ -1,5 +1,5 @@
 #include "BluetoothScale.h"
-#include "Display.h"
+#include "Brew.h"
 #include <Arduino.h>
 #include <stdexcept>
 #include <esp_bt.h>
@@ -11,7 +11,7 @@ const char* BluetoothScale::GAGGIMATE_CHARACTERISTIC_UUID = "6E400002-B5A3-F393-
 const char* BluetoothScale::COMMAND_CHARACTERISTIC_UUID = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E";
 
 BluetoothScale::BluetoothScale() 
-    : scale(nullptr), display(nullptr), server(nullptr), service(nullptr), 
+    : scale(nullptr), server(nullptr), service(nullptr), 
       weightCharacteristic(nullptr), gaggiMateWeightCharacteristic(nullptr), 
       commandCharacteristic(nullptr), advertising(nullptr), deviceConnected(false), 
       oldDeviceConnected(false), lastHeartbeat(0), lastWeightSent(0), lastWeight(0.0f),
@@ -390,9 +390,8 @@ uint8_t BluetoothScale::calculateChecksum(const uint8_t* data, size_t length) {
 }
 
 void BluetoothScale::handleTareCommand() {
-    if (scale) {
-        Serial.println("BluetoothScale: Executing tare command");
-        scale->tare(10);
+    if (brew) {
+        brew->request(Brew::REQ_TARE);
         
         // Send tare confirmation
         uint8_t payload[] = {0x03, 0x0a, 0x01, 0x00, 0x00};
@@ -401,15 +400,12 @@ void BluetoothScale::handleTareCommand() {
 }
 
 void BluetoothScale::handleTimerCommand(BeanConquerorCommand command) {
-    if (!display) {
-        Serial.println("BluetoothScale: Display not available for timer command");
-        return;
-    }
+    if (!brew) return;
     
     switch (command) {
         case BeanConquerorCommand::TIMER_START:
             Serial.println("BluetoothScale: Starting timer");
-            display->startTimer();
+            brew->request(Brew::REQ_START);
             // Send timer start confirmation
             {
                 uint8_t payload[] = {0x03, 0x0a, 0x02, 0x01, 0x00};
@@ -419,7 +415,7 @@ void BluetoothScale::handleTimerCommand(BeanConquerorCommand command) {
             
         case BeanConquerorCommand::TIMER_STOP:
             Serial.println("BluetoothScale: Stopping timer");
-            display->stopTimer();
+            brew->request(Brew::REQ_STOP);
             // Send timer stop confirmation
             {
                 uint8_t payload[] = {0x03, 0x0a, 0x03, 0x01, 0x00};
@@ -429,7 +425,7 @@ void BluetoothScale::handleTimerCommand(BeanConquerorCommand command) {
             
         case BeanConquerorCommand::TIMER_RESET:
             Serial.println("BluetoothScale: Resetting timer");
-            display->resetTimer();
+            brew->request(Brew::REQ_RESET);
             // Send timer reset confirmation
             {
                 uint8_t payload[] = {0x03, 0x0a, 0x04, 0x01, 0x00};
@@ -528,10 +524,6 @@ void BluetoothScale::setScale(Scale* scaleInstance) {
     Serial.println("BluetoothScale: Scale reference set");
 }
 
-void BluetoothScale::setDisplay(Display* displayInstance) {
-    display = displayInstance;
-    Serial.println("BluetoothScale: Display reference set");
-}
 
 // Get BLE signal strength (RSSI)
 int BluetoothScale::getBluetoothSignalStrength() {
