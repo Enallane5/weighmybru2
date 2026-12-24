@@ -518,7 +518,12 @@ static ShotProfile liveProfile(std::mt19937& rng, const std::string& kind) {
     return p;
 }
 
+extern bool sim_web_live;
+void sim_http_line(const std::string& line);
+void sim_events_clients(size_t n);
+
 static int live(const std::string& nvs, bool smb) {
+    sim_web_live = true;
     std::mutex m;
     std::deque<std::string> cmds;
     std::thread([&]() {
@@ -586,6 +591,8 @@ static int live(const std::string& nvs, bool smb) {
         else if (c == "web_stop") fw_web_stop();
         else if (c == "ble_start") fw_ble_start();
         else if (c == "calibrate") fw_calibrate((float)v);
+        else if (c == "http") sim_http_line(line);
+        else if (c == "sse") sim_events_clients((size_t)v);
         else if (c == "quit") return false;
         return true;
     };

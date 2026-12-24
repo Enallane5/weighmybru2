@@ -93,6 +93,63 @@ void diagnoseEEPROMPerformance() {
 }
 
 AsyncWebServer server(80);
+static AsyncEventSource events("/events");
+
+static Scale* liveScale;
+static FlowRate* liveFlow;
+static Brew* liveBrew;
+static ShotLog* liveShots;
+static BatteryMonitor* liveBattery;
+static BluetoothScale* liveBle;
+static SmbComms* liveSmb;
+
+static void num(char*& p, char* end, const char* key, float v, int digits) {
+  if (p >= end) return;
+  if (isnan(v)) p += snprintf(p, end - p, ",\"%s\":null", key);
+  else p += snprintf(p, end - p, ",\"%s\":%.*f", key, digits, v);
+}
+
+static void sendStatus(AsyncEventSourceClient* client) {
+  char json[200];
+  snprintf(json, sizeof json,
+           "{\"battery\":%d,\"voltage\":%.2f,\"low\":%s,\"ble\":%s,\"rssi\":%d,\"smb\":%s,\"shots\":%d,\"version\":\"%s\"}",
+           liveBattery->getBatteryPercentage(), liveBattery->getBatteryVoltage(),
+           liveBattery->isLowBattery() ? "true" : "false", liveBle->isConnected() ? "true" : "false",
+           getWiFiSignalStrength(), liveSmb->isPaired() ? "true" : "false", liveShots->count(),
+           WEIGHMYBRU_VERSION_STRING);
+  if (client) client->send(json, "status", 0, 2000);
+  else events.send(json, "status");
+}
+
+// Live readings for open pages: 10 per second, plus battery and links every few seconds.
+// A page that falls behind is skipped rather than queued.
+void webLoop() {
+  static uint32_t lastLive = 0, lastStatus = 0;
+  uint32_t now = millis();
+  if (!liveBrew || !events.count() || now - lastLive < 100) return;
+  lastLive = now;
+  if (events.avgPacketsWaiting() > 4) return;
+
+  char json[240];
+  char* p = json;
+  char* end = json + sizeof json;
+  p += snprintf(p, end - p, "{\"state\":%d,\"ms\":%lu", (int)liveBrew->state(), (unsigned long)liveBrew->elapsedMs());
+  num(p, end, "weight", liveScale->getCurrentWeight(), 2);
+  num(p, end, "flow", liveFlow->getFlowRate(), 2);
+  num(p, end, "dose", liveBrew->dose() > 0 ? liveBrew->dose() : NAN, 1);
+  num(p, end, "target", liveBrew->target(), 1);
+  num(p, end, "ratio", liveBrew->ratio(), 2);
+  num(p, end, "first_drop", liveBrew->firstDropSeconds(), 1);
+  num(p, end, "avg_flow", liveBrew->averageFlow() > 0 ? liveBrew->averageFlow() : NAN, 2);
+  if (p < end) snprintf(p, end - p, ",\"cue\":%s,\"manual\":%s}", liveBrew->cue() ? "true" : "false",
+                        liveBrew->manualStart() ? "true" : "false");
+  events.send(json, "live");
+
+  if (now - lastStatus >= 3000) {
+    lastStatus = now;
+    sendStatus(nullptr);
+  }
+}
 
 /*
  * API Endpoints for External Brewing Systems (e.g., GaggiMate):
@@ -130,6 +187,16 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     Serial.println();
     return;
   }
+
+  liveScale = &scale;
+  liveFlow = &flowRate;
+  liveBrew = &brew;
+  liveShots = &shots;
+  liveBattery = &battery;
+  liveBle = &bluetoothScale;
+  liveSmb = &smb;
+  events.onConnect([](AsyncEventSourceClient* client) { sendStatus(client); });
+  server.addHandler(&events);
 
   // Run EEPROM diagnostics
   diagnoseEEPROMPerformance();
@@ -627,6 +694,9 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
       clearPrefs.begin("scale", false);
       clearPrefs.clear();
       clearPrefs.end();
+      clearPrefs.begin("brew", false);
+      clearPrefs.clear();
+      clearPrefs.end();
       
       request->send(200, "text/plain", "NVS storage reset. Device will restart in 3 seconds.");
       
@@ -751,7 +821,7 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   });
 
   // Serve static files for non-API paths
-  server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
+  server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html").setCacheControl("no-cache");
 
   server.on("/api/brew", HTTP_GET, [&brew](AsyncWebServerRequest *request) {
     char json[200];
@@ -831,22 +901,14 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     request->send(LittleFS, "/index.html", "text/html");
   });
 
-  // Add explicit MIME type handlers for font files
-  server.on("/css/all.min.css", HTTP_GET, [](AsyncWebServerRequest *request) {
-    request->send(LittleFS, "/css/all.min.css", "text/css");
-  });
-  
-  server.on("/js/alpine.min.js", HTTP_GET, [](AsyncWebServerRequest *request) {
-    request->send(LittleFS, "/js/alpine.min.js", "application/javascript");
-  });
-  
-  server.on("/webfonts/fa-solid-900.woff2", HTTP_GET, [](AsyncWebServerRequest *request) {
-    request->send(LittleFS, "/webfonts/fa-solid-900.woff2", "font/woff2");
-  });
-  
-  server.on("/webfonts/fa-regular-400.woff2", HTTP_GET, [](AsyncWebServerRequest *request) {
-    request->send(LittleFS, "/webfonts/fa-regular-400.woff2", "font/woff2");
-  });
+  // Pages that moved into settings.html.
+  static const char* const moved[][2] = {{"/calibration.html", "/settings.html#scale"},
+                                         {"/smb.html", "/settings.html#smb"},
+                                         {"/updates.html", "/settings.html#device"}};
+  for (auto& m : moved) {
+    const char* to = m[1];
+    server.on(m[0], HTTP_GET, [to](AsyncWebServerRequest *request) { request->redirect(to); });
+  }
 
   // Only start the web server if WiFi is enabled
   if (isWiFiEnabled()) {

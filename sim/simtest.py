@@ -59,7 +59,10 @@ def build(variant, work):
     shutil.rmtree(hdr, ignore_errors=True)
     shutil.copytree(tree / "include", hdr)
     shutil.copy(SIM / "stubs" / "BluetoothScale.h", hdr / "BluetoothScale.h")
-    srcs = [p for p in (tree / "src").glob("*.cpp") if p.name not in SKIP]
+    skip = SKIP if variant == "stock" else SKIP - {"WebServer.cpp"}
+    srcs = [p for p in (tree / "src").glob("*.cpp") if p.name not in skip]
+    if variant != "stock":
+        srcs.append(SIM / "web.cpp")
     srcs += [SIM / "world.cpp", SIM / "run.cpp", SIM / f"adapter_{variant}.cpp",
              SIM / "stubs" / "wifi_stubs.cpp", gfx / "Adafruit_GFX.cpp"]
     inc = [SIM / "hal", hdr, gfx, SIM]

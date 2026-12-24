@@ -10,8 +10,6 @@ extern FlowRate flowRate;
 extern Brew brew;
 extern ShotLog shotLog;
 
-void setupWebServer(Scale&, FlowRate&, BluetoothScale&, Display&, BatteryMonitor&, SmbComms&, PowerManager&, Brew&, ShotLog&) {}
-
 float fw_weight() { return scale.getCurrentWeight(); }
 float fw_flow() { return flowRate.getFlowRate(); }
 double fw_timer() { return brew.seconds(); }

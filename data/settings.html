@@ -1,528 +1,214 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>WeighMyBru</title>
-  <link rel="icon" type="image/png" href="/favicon.png">
-  <link rel="stylesheet" href="/output.css">
-  <script src="/js/alpine.min.js" defer></script>
-  <link rel="stylesheet" href="/css/all.min.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#151311">
+<title>WeighMyBru settings</title>
+<link rel="icon" href="/favicon.png">
+<link rel="stylesheet" href="/app.css">
 </head>
-<body class="bg-black-background text-white">
+<body>
+<header class="bar">
+  <a class="brand" href="/">‹ WeighMyBru</a>
+  <span id="weightNow" class="muted"></span>
+</header>
+<main>
 
-<div class="md:flex flex-col md:flex-row md:min-h-screen w-full font-light">
-  <div @click.away="open = false" class="flex flex-col w-full md:w-64 text-gray-700 bg-black-discord dark-mode:text-gray-200 dark-mode:bg-gray-800 flex-shrink-0" x-data="{ open: false }">
-    <div class="flex-shrink-0 px-8 py-4 flex flex-row items-center justify-between">
-      <a href="#" class="text-lg font-semibold tracking-widest text-green-600 bg-black-discord uppercase rounded-lg dark-mode:text-white focus:outline-none focus:shadow-outline">WeighMyBru</a>
-      <button class="rounded-lg md:hidden focus:outline-none focus:shadow-outline" @click="open = !open">
-        <svg fill="currentColor" viewBox="0 0 20 20" class="w-6 h-6">
-          <path x-show="!open" fill-rule="evenodd" d="M3 5a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM3 10a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM9 15a1 1 0 011-1h6a1 1 0 110 2h-6a1 1 0 01-1-1z" clip-rule="evenodd"></path>
-          <path x-show="open" fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd"></path>
-        </svg>
-      </button>
-    </div>
-    <nav :class="{'block': open, 'hidden': !open}" class="flex-grow md:block bg-black-discord px-4 pb-4 md:pb-0 md:overflow-y-auto">
-      <a class="block px-4 py-2 mt-2 text-sm font-semibold text-gray-400 bg-transparent rounded-lg hover:text-stone-50 focus:text-stone-50 hover:bg-black-hover focus:bg-black-select focus:outline-none focus:shadow-outline" href="/"><i class="fa fa-tachometer mr-2" aria-hidden="true" style="color: rgb(71, 168, 100);"></i>Dashboard</a>
-      <a class="block px-4 py-2 mt-2 text-sm font-semibold text-gray-400 bg-transparent rounded-lg hover:text-stone-50 focus:text-stone-50 hover:bg-black-hover focus:bg-black-select focus:outline-none focus:shadow-outline" href="/calibration.html"><i class="fa fa-balance-scale mr-2" aria-hidden="true" style="color: rgb(71, 168, 100);"></i>Calibration</a>
-      <a class="block px-4 py-2 mt-2 text-sm font-semibold text-stone-50 bg-black-select rounded-lg dark-mode:bg-gray-700 dark-mode:hover:bg-black-discord dark-mode:focus:bg-black-select dark-mode:focus:text-stone-50 dark-mode:hover:text-stone-50 dark-mode:text-gray-500 hover:text-stone-50 focus:text-stone-50 hover:bg-black-hover focus:black-select focus:outline-none focus:shadow-outline" href="/settings.html"><i class="fa fa-cogs mr-2" aria-hidden="true" style="color: rgb(71, 168, 100);"></i>Settings</a>
-      <a class="block px-4 py-2 mt-2 text-sm font-semibold text-gray-400 bg-transparent rounded-lg hover:text-stone-50 focus:text-stone-50 hover:bg-black-hover focus:bg-black-select focus:outline-none focus:shadow-outline" href="/updates.html"><i class="fa fa-upload mr-2" aria-hidden="true" style="color: rgb(71, 168, 100);"></i>Updates</a>
-      <a class="block px-4 py-2 mt-2 text-sm font-semibold text-gray-400 bg-transparent rounded-lg hover:text-stone-50 focus:text-stone-50 hover:bg-black-hover focus:bg-black-select focus:outline-none focus:shadow-outline" href="/smb.html"><i class="fa fa-coffee mr-2" aria-hidden="true" style="color: rgb(71, 168, 100);"></i>StopMyBru</a>
-    </nav>
-  </div>
-  <main class="flex-grow overflow-y-auto p-8">
-    <h1 class="text-3xl text-white font-bold mb-4">Settings</h1>
-    <div class="bg-black-select p-6 rounded shadow max-w-xl">
-      <h2 class="text-2xl font-semibold mb-4">WiFi Configuration</h2>
-      
-      <!-- WiFi Power Management -->
-      <div class="mb-6 p-4 bg-black-hover rounded">
-        <h3 class="text-lg font-semibold mb-3">WiFi Power Management</h3>
-        <p class="text-sm text-gray-400 mb-3">Turn off WiFi to save battery. To turn WiFi back on, hold the touch sensor for 3 seconds.</p>
-        <button type="button" onclick="turnOffWiFi()" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded mr-2">Turn Off WiFi</button>
-        <span id="wifiStatus" class="text-gray-400"></span>
-      </div>
-      
-      <form id="wifiForm" class="mb-6">
-        <!-- WiFi Network Scanner -->
-        <div class="mb-4 p-3 bg-black-hover rounded">
-          <h3 class="text-lg font-semibold mb-2">Available Networks</h3>
-          <button type="button" onclick="scanNetworks()" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded mb-2">Scan Networks</button>
-          <span id="scanStatus" class="text-gray-400 ml-2"></span>
-          <div id="networkList" class="mt-2"></div>
-        </div>
-        
-        <label for="ssid" class="block mb-2">SSID:</label>
-        <input type="text" id="ssid" name="ssid" required class="w-full px-3 py-2 mb-4 rounded text-black" placeholder="Enter network name or select from scan above" />
-        <label for="password" class="block mb-2">Password:</label>
-        <input type="password" id="password" name="password" required class="w-full px-3 py-2 mb-4 rounded text-black" />
-        <button type="submit" class="bg-gray-600 hover:bg-button-green active:bg-green-900 text-white px-4 py-2 rounded">Save WiFi Settings</button>
-        <button type="button" onclick="clearWiFiCredentials()" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded ml-2">Clear WiFi Credentials</button>
-      </form>
-      <div id="message" class="text-green-400 mb-2"></div>
-      <p id="status" class="text-red-400 mb-4"></p>
-      <h2 class="text-2xl font-semibold mb-4">Display Settings</h2>
-      <form id="displayForm">
-        <label for="decimals" class="block mb-2">Decimal places:</label>
-        <select id="decimals" name="decimals" class="w-24 px-2 py-1 rounded text-black mb-4">
-          <option value="0">0</option>
-          <option value="1">1</option>
-          <option value="2">2</option>
-        </select>
-        <button type="submit" class="bg-gray-600 hover:bg-button-green active:bg-green-900 text-white px-4 py-2 rounded ml-2">Save Display Settings</button>
-      </form>
-      <div id="displayMessage" class="text-green-400 mb-2"></div>
-      
-      <h2 class="text-2xl font-semibold mb-4 mt-8">Filtering Settings</h2>
-      <form id="filterForm" class="mb-6">
-        <label for="brewingThreshold" class="block mb-2">Brewing Detection Threshold:</label>
-        <input type="number" id="brewingThreshold" name="brewingThreshold" step="0.01" min="0.05" max="1.0" class="w-32 px-3 py-2 mb-2 rounded text-black" />
-        <span class="text-gray-400 ml-2">grams</span>
-        <p class="text-gray-400 text-sm mb-4">Weight change needed to detect brewing activity (0.05-1.0g)</p>
-        
-        <label for="stabilityTimeout" class="block mb-2">Stability Timeout:</label>
-        <input type="number" id="stabilityTimeout" name="stabilityTimeout" step="100" min="500" max="10000" class="w-32 px-3 py-2 mb-2 rounded text-black" />
-        <span class="text-gray-400 ml-2">milliseconds</span>
-        <p class="text-gray-400 text-sm mb-4">Time to wait before returning to stable mode (500-10000ms)</p>
-        
-        <label for="medianSamples" class="block mb-2">Brewing Mode Samples:</label>
-        <input type="number" id="medianSamples" name="medianSamples" step="1" min="1" max="50" class="w-32 px-3 py-2 mb-2 rounded text-black" />
-        <span class="text-gray-400 ml-2">samples</span>
-        <p class="text-gray-400 text-sm mb-4">Number of samples for median filter during brewing (1-50)</p>
-        
-        <label for="averageSamples" class="block mb-2">Stable Mode Samples:</label>
-        <input type="number" id="averageSamples" name="averageSamples" step="1" min="1" max="50" class="w-32 px-3 py-2 mb-2 rounded text-black" />
-        <span class="text-gray-400 ml-2">samples</span>
-        <p class="text-gray-400 text-sm mb-4">Number of samples for average filter when stable (1-50)</p>
-        
-        <button type="submit" class="bg-gray-600 hover:bg-button-green active:bg-green-900 text-white px-4 py-2 rounded">Save Filter Settings</button>
-        <button type="button" onclick="resetFilterSettings()" class="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded ml-2">Reset to Defaults</button>
-      </form>
-      <div id="filterMessage" class="text-green-400 mb-2"></div>
-      <p id="filterStatus" class="text-red-400"></p>
+<details id="brew" open>
+  <summary>Brewing</summary>
+  <form id="brewForm">
+    <label class="check"><input type="checkbox" name="auto_start">Start the timer on the first drops</label>
+    <label>Ratio 1: <input name="ratio" type="number" step="0.05" min="1" max="20"></label>
+    <label>Target when no dose is saved (g) <input name="target" type="number" step="0.5" min="1" max="1000"></label>
+    <label>Saved dose (g), 0 for none <input name="dose" type="number" step="0.1" min="0" max="60"></label>
+    <div class="kv"><span>Drip after the cue</span><span id="lag"></span></div>
+    <div class="row"><button class="primary">Save</button><button type="button" class="btn" id="resetLag">Forget learned drip</button></div>
+  </form>
+  <form id="decimalsForm">
+    <label>Decimals on the screen
+      <select name="decimals"><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></label>
+  </form>
+</details>
 
-      <h2 class="text-2xl font-semibold mb-4 mt-8">Auto Sleep</h2>
-      <div class="mb-4 p-4 bg-black-hover rounded">
-        <p class="text-sm text-gray-400 mb-4">Automatically put the scale to sleep after a period of inactivity. The timer resets whenever the weight changes beyond the drift threshold.</p>
-        
-        <!-- Enable/Disable toggle -->
-        <div class="flex items-center mb-5">
-          <label class="flex items-center cursor-pointer gap-3">
-            <input type="checkbox" id="autoSleepEnabled" class="w-4 h-4 accent-green-600 cursor-pointer">
-            <span class="text-sm font-medium text-gray-300">Auto Sleep | </span>
-            <span class="text-sm text-gray-400" id="autoSleepToggleLabel">Disabled</span>
-          </label>
-        </div>
+<details id="scale">
+  <summary>Scale and calibration</summary>
+  <div class="kv"><span>Weight</span><span id="calWeight">--</span><span>Factor</span><span id="factor">--</span><span>HX711</span><span id="hx">--</span></div>
+  <ol class="muted">
+    <li>Empty the scale and tap Tare.</li>
+    <li>Put on a known weight, enter it and tap Calibrate. Keep it still for a few seconds.</li>
+  </ol>
+  <form id="calForm" class="row">
+    <button type="button" class="btn" id="calTare">Tare</button>
+    <input name="knownWeight" type="number" step="0.1" min="1" placeholder="Known weight (g)" style="flex:1">
+    <button class="primary">Calibrate</button>
+  </form>
+  <form id="filterForm">
+    <h2>Filtering</h2>
+    <label>Brewing threshold (g/s) <input name="brewingThreshold" type="number" step="0.05" min="0"></label>
+    <label>Stability timeout (ms) <input name="stabilityTimeout" type="number" step="100" min="0"></label>
+    <label>Median samples while brewing <input name="medianSamples" type="number" min="1" max="15"></label>
+    <label>Average samples at rest <input name="averageSamples" type="number" min="1" max="15"></label>
+    <div class="row"><button class="primary">Save filtering</button></div>
+  </form>
+</details>
 
-        <!-- Time To Sleep -->
-        <label for="autoSleepTime" class="block mb-2">Time To Sleep:</label>
-        <div class="flex items-center mb-1">
-          <input type="number" id="autoSleepTime" name="autoSleepTime" min="10" max="3600" step="10"
-                 class="w-32 px-3 py-2 rounded text-black" />
-          <span class="text-gray-400 ml-2">seconds</span>
-        </div>
-        <p class="text-gray-400 text-sm mb-4">How long the weight must be stable before the scale sleeps (min 10s).</p>
+<details id="wifi">
+  <summary>WiFi and hotspot</summary>
+  <div class="kv"><span>Status</span><span id="wifiStatus">--</span><span>Saved network</span><span id="savedSsid">--</span></div>
+  <form id="wifiForm">
+    <label>Network <input name="ssid" list="networks" autocomplete="off"></label>
+    <datalist id="networks"></datalist>
+    <label>Password <input name="password" type="password" autocomplete="new-password"></label>
+    <div class="row"><button class="primary">Connect</button><button type="button" class="btn" id="scan">Scan</button><button type="button" class="btn danger" id="forget">Forget network</button></div>
+  </form>
+  <form id="hotspotForm">
+    <h2>Scale hotspot</h2>
+    <p class="muted" id="hotspotState"></p>
+    <label>Hotspot password, 8 to 63 characters, blank for open <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="63"></label>
+    <div class="row"><button class="primary">Save hotspot</button></div>
+  </form>
+  <div class="row"><button type="button" class="btn danger" id="wifiOff">Turn WiFi off</button></div>
+  <p class="muted">With WiFi off, hold the tare pad for 5 seconds to turn it back on.</p>
+</details>
 
-        <!-- Drift Ignore Weight -->
-        <label for="autoSleepDrift" class="block mb-2">Drift Ignore Weight:</label>
-        <div class="flex items-center mb-1">
-          <input type="number" id="autoSleepDrift" name="autoSleepDrift" min="0" max="50" step="0.1"
-                 class="w-32 px-3 py-2 rounded text-black" />
-          <span class="text-gray-400 ml-2">grams</span>
-        </div>
-        <p class="text-gray-400 text-sm mb-4">Weight change within this value is treated as drift and ignored. The timer only resets when weight changes by more than this amount.</p>
+<details id="power">
+  <summary>Battery and sleep</summary>
+  <div class="kv"><span>Battery</span><span id="bat">--</span><span>Calibration offset</span><span id="batOffset">--</span></div>
+  <form id="batForm" class="row">
+    <input name="actualVoltage" type="number" step="0.01" min="2.5" max="5" placeholder="Measured voltage (V)" style="flex:1">
+    <button class="primary">Calibrate battery</button>
+  </form>
+  <form id="sleepForm">
+    <h2>Auto sleep</h2>
+    <label class="check"><input type="checkbox" name="enabled">Sleep when left alone</label>
+    <label>After (seconds) <input name="timeToSleep" type="number" min="10" step="10"></label>
+    <label>Ignore weight changes under (g) <input name="driftIgnore" type="number" min="0" step="0.1"></label>
+    <div class="row"><button class="primary">Save sleep</button></div>
+  </form>
+</details>
 
-        <button type="button" onclick="saveAutoSleepSettings()"
-                class="bg-gray-600 hover:bg-button-green active:bg-green-900 text-white px-4 py-2 rounded">
-          Save Auto Sleep Settings
-        </button>
-        <div id="autoSleepMessage" class="text-green-400 mt-2"></div>
-        <p id="autoSleepStatus" class="text-red-400"></p>
-      </div>
-    </div>
-  </main>
-</div>
+<details id="smb">
+  <summary>StopMyBru relay</summary>
+  <div class="kv"><span>Status</span><span id="smbState">--</span><span>Module</span><span id="smbMac">--</span><span>Relay</span><span id="smbRelay">--</span></div>
+  <p class="muted">Only needed with a StopMyBru box. The automatic timer and the stop cue never switch the relay.</p>
+  <div class="row"><button type="button" class="btn" id="pair">Pair</button><button type="button" class="btn danger" id="unpair">Unpair</button></div>
+  <form id="smbForm">
+    <label>Stop at (g) <input name="value" type="number" step="0.1" min="0"></label>
+    <label class="check"><input type="checkbox" name="invert">Inverted relay</label>
+    <div class="row"><button class="primary">Save</button><button type="button" class="btn" id="relayOn">Relay on</button><button type="button" class="btn" id="relayOff">Relay off</button></div>
+  </form>
+</details>
+
+<details id="shotsBox">
+  <summary>Shot history</summary>
+  <p class="muted"><span id="shotTotal">--</span> shots saved. The oldest is removed after 50.</p>
+  <div class="row"><a class="btn" href="/api/shots.csv" download>Download CSV</a><button type="button" class="btn danger" id="clearShots">Delete all</button></div>
+</details>
+
+<details id="device">
+  <summary>Device</summary>
+  <div class="kv" id="info"></div>
+  <p class="muted">There are no over-the-air updates. Flash new firmware over USB.</p>
+  <div class="row"><button type="button" class="btn danger" id="reset">Reset settings</button></div>
+  <p class="muted">Resets WiFi, display and scale settings, then restarts. Calibrate again afterwards.</p>
+</details>
+
+</main>
+<script src="/app.js"></script>
 <script>
-    // Load all settings in a single API call for faster loading
-    Promise.all([
-      fetch('/api/settings').then(r => r.json()),
-      fetch('/api/filter-settings').then(r => r.json())
-    ]).then(([settingsData, filterData]) => {
-      // Set WiFi credentials
-      document.getElementById('ssid').value = settingsData.ssid || '';
-      document.getElementById('password').value = settingsData.password || '';
-      
-      // Set decimal setting
-      if (settingsData.decimals !== undefined) {
-        document.getElementById('decimals').value = settingsData.decimals;
-      }
-      
-      // Set filter settings
-      document.getElementById('brewingThreshold').value = filterData.brewingThreshold || 0.15;
-      document.getElementById('stabilityTimeout').value = filterData.stabilityTimeout || 2000;
-      document.getElementById('medianSamples').value = filterData.medianSamples || 3;
-      document.getElementById('averageSamples').value = filterData.averageSamples || 5;
+const $ = id => document.getElementById(id);
+const fill = (form, data) => { for (const [k, v] of Object.entries(data)) { const el = form.elements[k]; if (!el) continue; if (el.type === 'checkbox') el.checked = !!v; else el.value = v; } };
+const values = form => Object.fromEntries([...form.elements].filter(e => e.name).map(e => [e.name, e.type === 'checkbox' ? String(e.checked) : e.value]));
+const submit = (id, fn) => $(id).onsubmit = e => { e.preventDefault(); fn(e.target); };
+const done = msg => t => toast(msg || t);
+const fail = e => toast('Failed: ' + e);
 
-      // Set auto-sleep settings (may be present in combined endpoint)
-      if (settingsData.autoSleepEnabled !== undefined) {
-        applyAutoSleepData(settingsData);
-      } else {
-        // Fallback: fetch separately
-        fetch('/api/auto-sleep').then(r => r.json()).then(applyAutoSleepData).catch(() => {});
-      }
-    }).catch(err => {
-      console.error('Error loading settings:', err);
-      // Fallback to individual API calls if combined endpoint fails
-      loadSettingsIndividually();
-    });
+stream({ live(d) { $('weightNow').textContent = (d.weight ?? 0).toFixed(1) + ' g'; $('calWeight').textContent = (d.weight ?? 0).toFixed(2) + ' g'; },
+         status(s) { $('shotTotal').textContent = s.shots; } });
 
-    // Fallback function for individual API calls
-    function loadSettingsIndividually() {
-      // Load WiFi and decimal settings in parallel
-      Promise.all([
-        fetch('/api/wifi-creds').then(r => r.json()),
-        fetch('/api/decimal-setting').then(r => r.json()),
-        fetch('/api/filter-settings').then(r => r.json()),
-        fetch('/api/auto-sleep').then(r => r.json())
-      ]).then(([wifiData, decimalData, filterData, autoSleepData]) => {
-        document.getElementById('ssid').value = wifiData.ssid || '';
-        document.getElementById('password').value = wifiData.password || '';
-        if (decimalData.decimals !== undefined) {
-          document.getElementById('decimals').value = decimalData.decimals;
-        }
-        document.getElementById('brewingThreshold').value = filterData.brewingThreshold || 0.15;
-        document.getElementById('stabilityTimeout').value = filterData.stabilityTimeout || 2000;
-        document.getElementById('medianSamples').value = filterData.medianSamples || 3;
-        document.getElementById('averageSamples').value = filterData.averageSamples || 5;
-        applyAutoSleepData(autoSleepData);
-      }).catch(err => console.error('Error loading individual settings:', err));
-    }
+function loadBrew() {
+  get('/api/brew').then(b => { fill($('brewForm'), {auto_start: b.auto_start, ratio: b.ratio, target: b.target_set, dose: b.dose}); $('lag').textContent = b.lag.toFixed(1) + ' s of flow'; });
+}
+loadBrew();
+submit('brewForm', f => api('/api/brew', values(f)).then(() => { loadBrew(); toast('Saved'); }, fail));
+$('resetLag').onclick = () => api('/api/brew', {reset_lag: 1}).then(loadBrew);
+get('/api/decimal-setting').then(d => $('decimalsForm').decimals.value = d.decimals);
+$('decimalsForm').decimals.onchange = e => api('/api/decimal-setting', {decimals: e.target.value}).then(done('Saved'), fail);
 
-    // Apply auto-sleep data to the UI (handles both /api/settings and /api/auto-sleep key names)
-    function applyAutoSleepData(data) {
-      const enabledEl = document.getElementById('autoSleepEnabled');
-      const labelEl   = document.getElementById('autoSleepToggleLabel');
-      const enabled   = data.enabled !== undefined ? data.enabled : data.autoSleepEnabled;
-      const sleepTime = data.timeToSleep !== undefined ? data.timeToSleep : data.autoSleepTime;
-      const drift     = data.driftIgnore !== undefined ? data.driftIgnore : data.autoSleepDrift;
-      if (enabled !== undefined) {
-        enabledEl.checked = enabled;
-        labelEl.textContent = enabled ? 'Enabled' : 'Disabled';
-      }
-      if (sleepTime !== undefined) {
-        document.getElementById('autoSleepTime').value = sleepTime;
-      }
-      if (drift !== undefined) {
-        document.getElementById('autoSleepDrift').value = drift;
-      }
-    }
-
-    // Toggle label updates live when the checkbox is clicked
-    document.getElementById('autoSleepEnabled').addEventListener('change', function() {
-      document.getElementById('autoSleepToggleLabel').textContent = this.checked ? 'Enabled' : 'Disabled';
-    });
-
-    // Save auto-sleep settings
-    async function saveAutoSleepSettings() {
-      const msgEl    = document.getElementById('autoSleepMessage');
-      const statusEl = document.getElementById('autoSleepStatus');
-      const enabled  = document.getElementById('autoSleepEnabled').checked;
-      const time     = parseInt(document.getElementById('autoSleepTime').value, 10);
-      const drift    = parseFloat(document.getElementById('autoSleepDrift').value);
-
-      if (isNaN(time) || time < 10) {
-        statusEl.textContent = 'Time To Sleep must be at least 10 seconds.';
-        msgEl.textContent = '';
-        return;
-      }
-      if (isNaN(drift) || drift < 0) {
-        statusEl.textContent = 'Drift Ignore Weight must be 0 or greater.';
-        msgEl.textContent = '';
-        return;
-      }
-
-      const params = new URLSearchParams();
-      params.append('enabled',     enabled.toString());
-      params.append('timeToSleep', time.toString());
-      params.append('driftIgnore', drift.toFixed(1));
-
-      try {
-        const response = await fetch('/api/auto-sleep', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: params.toString()
-        });
-        const result = await response.json();
-        if (result.status === 'success') {
-          msgEl.textContent = 'Auto sleep settings saved.';
-          statusEl.textContent = '';
-        } else {
-          statusEl.textContent = result.message || 'Error saving settings.';
-          msgEl.textContent = '';
-        }
-      } catch (err) {
-        statusEl.textContent = 'Error saving auto sleep settings.';
-        console.error('Auto sleep save error:', err);
-      }
-    }
-
-    // Handle WiFi form submission
-    document.getElementById('wifiForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const messageEl = document.getElementById('message');
-      const statusEl = document.getElementById('status');
-      
-      try {
-        const ssid = document.getElementById('ssid').value.trim();
-        const password = document.getElementById('password').value.trim();
-        
-        if (!ssid) {
-          statusEl.textContent = 'Please enter an SSID';
-          messageEl.textContent = '';
-          return;
-        }
-        
-        messageEl.textContent = 'Scale is rebooting to apply WiFi changes...';
-        statusEl.textContent = '';
-        
-        const params = new URLSearchParams();
-        params.append('ssid', ssid);
-        params.append('password', password);
-        
-        fetch('/api/wifi-creds', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: params.toString()
-        });
-        
-      } catch (error) {
-        // Show reboot message regardless
-        messageEl.textContent = 'Scale is rebooting to apply WiFi changes...';
-        statusEl.textContent = '';
-      }
-    });
-
-    // WiFi Power Management Functions
-    async function turnOffWiFi() {
-      if (confirm('Turn off WiFi? You will need to hold the touch sensor for 3 seconds to turn it back on.')) {
-        try {
-          const response = await fetch('/api/wifi-enable', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'enabled=false'
-          });
-          const result = await response.text();
-          document.getElementById('message').textContent = result + ' - WiFi is now off. Hold touch sensor for 3 seconds to turn back on.';
-        } catch (error) {
-          console.error('Error turning off WiFi:', error);
-          document.getElementById('message').textContent = 'Error turning off WiFi';
-        }
-      }
-    }
-
-    async function loadWiFiStatus() {
-      try {
-        const response = await fetch('/api/wifi-status');
-        const status = await response.json();
-        document.getElementById('wifiStatus').textContent = status.enabled ? 
-          (status.connected ? `Connected: ${status.ssid}` : 'WiFi Enabled - AP Mode') : 
-          'WiFi is Off';
-      } catch (error) {
-        console.error('Error loading WiFi status:', error);
-        document.getElementById('wifiStatus').textContent = 'Status unavailable';
-      }
-    }
-
-    // Clear WiFi credentials
-    async function clearWiFiCredentials() {
-      if (confirm('Clear stored WiFi credentials? This will restart AP-only mode.')) {
-        try {
-          const response = await fetch('/api/wifi-creds', {
-            method: 'DELETE'
-          });
-          const result = await response.text();
-          document.getElementById('message').textContent = result;
-          // Clear the form fields
-          document.getElementById('ssid').value = '';
-          document.getElementById('password').value = '';
-        } catch (err) {
-          document.getElementById('status').textContent = 'Error clearing WiFi credentials';
-          console.error('Clear WiFi error:', err);
-        }
-      }
-    }
-
-    // Handle display settings
-    document.getElementById('displayForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const decimals = document.getElementById('decimals').value;
-      const params = new URLSearchParams();
-      params.append('decimals', decimals);
-      const response = await fetch('/api/decimal-setting', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: params.toString()
+function loadScale() {
+  get('/api/scale/status').then(s => { $('factor').textContent = s.calibration_factor.toFixed(4); $('hx').textContent = s.connected ? 'connected' : 'not found'; });
+}
+$('scale').ontoggle = () => {
+  if (!$('scale').open) return;
+  loadScale();
+  get('/api/filter-settings').then(f => fill($('filterForm'), f));
+};
+$('calTare').onclick = () => api('/api/tare').then(done('Tared'), fail);
+submit('calForm', f => {
+  const before = $('factor').textContent;
+  api('/api/calibrate', {knownWeight: f.knownWeight.value}).then(() => {
+    toast('Calibrating, keep it still');
+    let tries = 0;
+    const poll = setInterval(() => {
+      get('/api/scale/status').then(s => {
+        if (s.calibration_factor.toFixed(4) !== before || ++tries > 10) { clearInterval(poll); loadScale(); toast(tries > 10 ? 'No change, try again' : 'Calibrated'); }
       });
-      const result = await response.text();
-      document.getElementById('displayMessage').textContent = result;
-    });
+    }, 800);
+  }, fail);
+});
+submit('filterForm', f => api('/api/filter-settings', values(f)).then(done('Saved'), fail));
 
-    // Handle filter settings
-    document.getElementById('filterForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const params = new URLSearchParams();
-      params.append('brewingThreshold', document.getElementById('brewingThreshold').value);
-      params.append('stabilityTimeout', document.getElementById('stabilityTimeout').value);
-      params.append('medianSamples', document.getElementById('medianSamples').value);
-      params.append('averageSamples', document.getElementById('averageSamples').value);
-      
-      try {
-        const response = await fetch('/api/filter-settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: params.toString()
-        });
-        const result = await response.json();
-        if (result.status === 'success') {
-          document.getElementById('filterMessage').textContent = result.message;
-          document.getElementById('filterStatus').textContent = '';
-        } else {
-          document.getElementById('filterStatus').textContent = result.message;
-          document.getElementById('filterMessage').textContent = '';
-        }
-      } catch (err) {
-        document.getElementById('filterStatus').textContent = 'Error saving filter settings';
-        console.error('Filter settings error:', err);
-      }
-    });
+function loadWifi() {
+  get('/api/wifi-status').then(w => $('wifiStatus').textContent = !w.enabled ? 'off' : w.connected ? 'connected to ' + w.ssid : 'hotspot only');
+  get('/api/wifi-creds').then(c => { $('savedSsid').textContent = c.ssid || 'none'; if (c.ssid) $('wifiForm').ssid.value = c.ssid; });
+  get('/api/hotspot').then(h => $('hotspotState').textContent = h.password_set ? 'The hotspot has a password.' : 'The hotspot is open. Anyone nearby can join it and change settings.');
+}
+$('wifi').ontoggle = () => $('wifi').open && loadWifi();
+$('scan').onclick = () => { toast('Scanning'); get('/api/wifi-scan').then(r => { const list = r.networks || r; $('networks').innerHTML = list.map(n => `<option value="${n.ssid.replace(/"/g, '&quot;')}">${n.rssi} dBm</option>`).join(''); toast(list.length + ' networks found'); }, fail); };
+submit('wifiForm', f => { toast('Connecting'); api('/api/wifi-creds', values(f)).then(t => { try { toast(JSON.parse(t).message); } catch (_) { toast(t); } loadWifi(); }, fail); });
+$('forget').onclick = () => confirm('Forget the saved network?') && api('/api/wifi-creds', null, 'DELETE').then(t => { toast(t); loadWifi(); }, fail);
+submit('hotspotForm', f => api('/api/hotspot', values(f)).then(t => { toast(t + '. It applies the next time the hotspot starts.'); loadWifi(); }, fail));
+$('wifiOff').onclick = () => confirm('Turn WiFi off? This page will stop working until you hold the tare pad for 5 seconds.') && api('/api/wifi-enable', {enabled: 'false'}).then(done(), fail);
 
-    // Reset filter settings to defaults
-    function resetFilterSettings() {
-      if (confirm('Reset filter settings to auto-detected defaults?')) {
-        document.getElementById('brewingThreshold').value = 0.5;  // Increased from 0.25 for more stability
-        document.getElementById('stabilityTimeout').value = 3000; // Increased from 2000 for more stability
-        document.getElementById('medianSamples').value = 5;
-        document.getElementById('averageSamples').value = 40;      // Higher default for smoother readings
-        document.getElementById('filterForm').dispatchEvent(new Event('submit'));
-      }
-    }
+function loadPower() {
+  get('/api/battery').then(b => { $('bat').textContent = b.voltage.toFixed(2) + ' V, ' + b.percentage + '%'; $('batOffset').textContent = b.calibration_offset.toFixed(3) + ' V'; });
+  get('/api/auto-sleep').then(s => fill($('sleepForm'), s));
+}
+$('power').ontoggle = () => $('power').open && loadPower();
+submit('batForm', f => api('/api/battery/calibrate', values(f)).then(t => { toast(JSON.parse(t).message); loadPower(); }, fail));
+submit('sleepForm', f => api('/api/auto-sleep', values(f)).then(done('Saved'), fail));
 
-    // WiFi Network Scanning Functions
-    async function scanNetworks() {
-      const scanButton = event.target;
-      const scanStatus = document.getElementById('scanStatus');
-      
-      scanButton.disabled = true;
-      scanButton.textContent = 'Scanning...';
-      scanStatus.textContent = 'Scanning for networks...';
-      
-      try {
-        const response = await fetch('/api/wifi-scan');
-        const data = await response.json();
-        
-        displayNetworks(data.networks);
-        scanStatus.textContent = `Found ${data.count} networks`;
-      } catch (error) {
-        console.error('Scan error:', error);
-        scanStatus.textContent = 'Scan failed';
-        document.getElementById('networkList').innerHTML = '<p class="text-red-400">Error scanning networks</p>';
-      } finally {
-        scanButton.disabled = false;
-        scanButton.textContent = 'Scan Networks';
-      }
-    }
+const pairNames = ['not paired', 'searching', 'module found, confirming', 'paired'];
+let smbTimer;
+function loadSmb() {
+  get('/api/smb/status').then(s => {
+    $('smbState').textContent = s.paired ? 'paired' : pairNames[s.pairingState] || 'not paired';
+    $('smbMac').textContent = s.paired ? s.smbMac : '--';
+    $('smbRelay').textContent = s.relayOn ? 'on' : 'off';
+    const f = $('smbForm');
+    if (document.activeElement !== f.value) f.value.value = s.setpoint;
+    f.invert.checked = s.invert;
+  });
+}
+$('smb').ontoggle = () => { clearInterval(smbTimer); if ($('smb').open) { loadSmb(); smbTimer = setInterval(loadSmb, 2000); } };
+$('pair').onclick = () => api('/api/smb/pair/start').then(() => { toast('Press pair on the StopMyBru box'); loadSmb(); }, fail);
+$('unpair').onclick = () => confirm('Unpair the StopMyBru box?') && api('/api/smb/unpair').then(loadSmb, fail);
+$('relayOn').onclick = () => confirm('This switches the relay on, which may run the pump. Continue?') && api('/api/smb/relay/on').then(loadSmb, fail);
+$('relayOff').onclick = () => api('/api/smb/relay/off').then(loadSmb, fail);
+submit('smbForm', f => Promise.all([api('/api/smb/setpoint', {value: f.value.value}), api('/api/smb/invert', {invert: String(f.invert.checked)})]).then(() => { toast('Saved'); loadSmb(); }, fail));
 
-    function displayNetworks(networks) {
-      const networkList = document.getElementById('networkList');
-      
-      if (!networks || networks.length === 0) {
-        networkList.innerHTML = '<p class="text-gray-400">No networks found</p>';
-        return;
-      }
-      
-      // Sort networks by signal strength (RSSI)
-      networks.sort((a, b) => b.rssi - a.rssi);
-      
-      let html = '<div class="max-h-40 overflow-y-auto border border-gray-600 rounded" style="cursor: default;">';
-      
-      networks.forEach(network => {
-        if (!network.ssid || network.ssid.trim() === '') return; // Skip empty SSIDs
-        
-        const signalStrength = getSignalStrength(network.rssi);
-        const securityType = getSecurityType(network.encryption);
-        const signalBars = getSignalBars(network.rssi);
-        
-        html += `
-          <div class="flex items-center justify-between p-2 border-b border-gray-700 hover:bg-gray-600 hover:text-white transition-colors duration-200" 
-               style="cursor: pointer;"
-               onclick="selectNetwork('${network.ssid.replace(/'/g, "\\'")}')">
-            <div class="flex-1">
-              <div class="font-semibold">${escapeHtml(network.ssid)}</div>
-              <div class="text-sm text-gray-400">
-                ${securityType} • Channel ${network.channel} • ${signalStrength}
-              </div>
-            </div>
-            <div class="text-right text-sm">
-              <div class="text-gray-400">${signalBars}</div>
-              <div class="text-gray-500">${network.rssi} dBm</div>
-            </div>
-          </div>
-        `;
-      });
-      
-      html += '</div>';
-      networkList.innerHTML = html;
-    }
+$('clearShots').onclick = () => confirm('Delete every saved shot?') && api('/api/shot?all=1', null, 'DELETE').then(done('Deleted'), fail);
 
-    function selectNetwork(ssid) {
-      document.getElementById('ssid').value = ssid;
-      document.getElementById('password').focus();
-    }
+$('device').ontoggle = () => $('device').open && get('/api/device/info').then(d => {
+  const kb = n => Math.round(n / 1024) + ' KB';
+  $('info').innerHTML = [['Version', d.version], ['Board', d.board], ['Built', d.build_date + ' ' + d.build_time], ['Chip', d.chip_model + ' rev ' + d.chip_revision + ', ' + d.cpu_frequency + ' MHz'],
+    ['Firmware', kb(d.firmware_size) + ' of ' + kb(d.firmware_size + d.free_space)], ['Free memory', kb(d.free_heap)], ['SDK', d.sdk_version]]
+    .map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+});
+$('reset').onclick = () => confirm('Reset all settings and restart?') && api('/api/reset-nvs', {confirm: 'yes'}).then(done(), fail);
 
-    function getSignalStrength(rssi) {
-      if (rssi >= -30) return 'Excellent';
-      if (rssi >= -50) return 'Very Good';
-      if (rssi >= -60) return 'Good';
-      if (rssi >= -70) return 'Fair';
-      return 'Poor';
-    }
-
-    function getSignalBars(rssi) {
-      const emptyCircle = '<span style="color: #374151; font-size: 1.2em;">⬤</span>';
-      
-      if (rssi >= -60) {
-        // Green - 3 filled circles (strong signal)
-        return '<span style="color: #10b981; font-size: 1.2em;">⬤⬤⬤</span>';
-      } else if (rssi >= -75) {
-        // Orange - 2 filled + 1 empty (fair signal)
-        return '<span style="color: #fb923c; font-size: 1.2em;">⬤⬤</span>' + emptyCircle;
-      } else {
-        // Red - 1 filled + 2 empty (poor signal)
-        return '<span style="color: #ef4444; font-size: 1.2em;">⬤</span>' + emptyCircle + emptyCircle;
-      }
-    }
-
-    function getSecurityType(encType) {
-      switch(encType) {
-        case 0: return 'Open';
-        case 2: return 'WPA/PSK';
-        case 3: return 'WPA2/PSK';
-        case 4: return 'WPA/WPA2/PSK';
-        case 5: return 'WPA2/Enterprise';
-        case 7: return 'WPA3/PSK';
-        case 8: return 'WPA2/WPA3/PSK';
-        default: return 'Unknown';
-      }
-    }
-
-    function escapeHtml(text) {
-      const div = document.createElement('div');
-      div.textContent = text;
-      return div.innerHTML;
-    }
-
-    // Initialize WiFi status on page load
-    loadWiFiStatus();
+if (location.hash) { const el = $(location.hash.slice(1)); if (el) { el.open = true; el.ontoggle?.(); el.scrollIntoView(); } }
 </script>
 </body>
 </html>

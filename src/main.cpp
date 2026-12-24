@@ -275,6 +275,7 @@ void loop() {
   }
   brew.loop();
   shotLog.loop();
+  webLoop();
   if (brew.justFinished()) shotLog.finish(brew);
   else if (brew.state() == Brew::IDLE) shotLog.discard();
 

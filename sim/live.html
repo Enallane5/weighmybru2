@@ -49,6 +49,7 @@
     <h1>Virtual scale</h1>
     <span class="chip" id="clock">connecting</span>
     <span class="chip" id="mode"></span>
+    <a class="chip" id="phone" target="_blank">the scale's web page</a>
   </header>
 
   <section>
@@ -159,6 +160,7 @@ const hist = [];
 
 const screen = $("#screen").getContext("2d");
 const img = screen.createImageData(128, 32);
+document.getElementById('phone').href = location.protocol + '//' + location.hostname + ':' + (+location.port + 1) + '/';
 let inv = 0, lastHex = null;
 function drawFrame(hex) {
   lastHex = hex;
