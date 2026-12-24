@@ -10,6 +10,8 @@ void fw_web_start();
 void fw_web_stop();
 void fw_web_tare();
 void fw_ble_start();
+void fw_ble_stop();
+void fw_ble_reset();
 void fw_calibrate(float known);
 float fw_dose();
 float fw_target();

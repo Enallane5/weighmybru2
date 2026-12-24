@@ -3,151 +3,220 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Virtual scale</title>
+<title>Virtual espresso bench</title>
 <style>
-  :root { --bg: #121417; --card: #1b1e23; --line: #2b3038; --text: #e6e8eb; --dim: #8b929c; --accent: #8fd8ff; --on: #4caf50; --warn: #ef6c57; }
+  :root { --bg: #101215; --card: #191c21; --line: #2a2f37; --text: #e6e8eb; --dim: #8b929c; --accent: #8fd8ff; --on: #4caf50; --warn: #ef6c57; --coffee: #8a5a34; }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, sans-serif; }
-  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; grid-template-columns: 1fr 1fr; }
-  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
-  header { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+  main { max-width: 1500px; margin: 0 auto; padding: 14px; display: grid; gap: 14px;
+         grid-template-columns: minmax(300px, 1fr) minmax(300px, 1fr) 410px; align-items: start; }
+  @media (max-width: 1180px) { main { grid-template-columns: 1fr 1fr; } .phonecol { grid-column: 1 / -1; } }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; } }
+  header { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
   h1 { font-size: 18px; margin: 0; font-weight: 600; }
   .chip { font-size: 12px; color: var(--dim); border: 1px solid var(--line); border-radius: 99px; padding: 2px 9px; }
+  .col { display: grid; gap: 14px; }
   section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
-  .wide { grid-column: 1 / -1; }
-  .oled { background: #000; border-radius: 6px; padding: 10px; border: 6px solid #23272e; position: relative; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; align-items: center; }
+  .row > label:first-child { color: var(--dim); font-size: 13px; min-width: 74px; }
+  .b { background: #252a31; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 11px; font: inherit; cursor: pointer; }
+  .b:hover { border-color: #3d444f; }
+  .b.sel { background: var(--accent); color: #000; border-color: var(--accent); }
+  input[type=number] { width: 70px; background: #111; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px; font: inherit; }
+  .slider { display: grid; grid-template-columns: 150px 1fr 64px; gap: 8px; align-items: center; margin-bottom: 6px; font-size: 13px; }
+  .slider span:first-child { color: var(--dim); }
+  .slider output { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .check { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; }
+  .hint { color: var(--dim); font-size: 12px; margin: 6px 0 0; }
+
+  /* the bench: machine above, scale on the drip tray */
+  .bench { position: relative; }
+  .bench svg { width: 100%; display: block; }
+  .brew { width: 100%; font-size: 16px; padding: 12px; margin-top: 10px; }
+  .brew.sel { background: var(--on) !important; border-color: var(--on) !important; color: #fff !important; }
+  .scalebody { background: linear-gradient(#2a2e35, #1e2126); border: 1px solid #3a3f48; border-radius: 10px 10px 16px 16px;
+               display: grid; grid-template-columns: 64px 1fr 64px; gap: 10px; align-items: center; padding: 10px; margin-top: -4px; }
+  .oled { background: #000; border-radius: 4px; padding: 5px; border: 3px solid #0d0e10; position: relative; }
   canvas.screen { width: 100%; image-rendering: pixelated; display: block; aspect-ratio: 4 / 1; }
-  .asleep { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; color: var(--dim); font-size: 14px; text-align: center; }
-  .pads { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
-  .pad { height: 70px; border-radius: 35px; border: 1px solid var(--line); background: #252a31; color: var(--text); font-size: 15px; user-select: none; touch-action: none; cursor: pointer; }
-  .pad.held { background: var(--accent); color: #000; }
-  .pad small { display: block; color: var(--dim); font-size: 11px; }
-  .pad.held small { color: #123; }
-  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
-  .row label { color: var(--dim); font-size: 13px; min-width: 70px; }
-  button.b { background: #252a31; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 14px; cursor: pointer; }
-  button.b:hover { border-color: #3a414b; }
-  button.b.sel { background: var(--accent); color: #000; border-color: var(--accent); }
-  button.big { font-size: 16px; padding: 12px 18px; }
-  button.big.sel { background: var(--on); border-color: var(--on); color: #fff; }
-  input[type=number] { width: 80px; background: #111; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px; font-size: 14px; }
-  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .asleep { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; color: var(--dim); font-size: 12px; text-align: center; }
+  .pad { aspect-ratio: 1; border-radius: 50%; border: 2px solid #4a515c; background: radial-gradient(#353b44, #262a30);
+         color: var(--dim); font-size: 11px; user-select: none; touch-action: none; cursor: pointer; padding: 0; }
+  .pad.held { background: var(--accent); color: #000; border-color: var(--accent); }
+  .padhelp { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 11px; color: var(--dim); margin-top: 6px; }
+  .padhelp div:last-child { text-align: right; }
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
   td { padding: 4px 0; border-bottom: 1px solid var(--line); }
   td:last-child { text-align: right; }
   td.k { color: var(--dim); }
-  canvas.chart { width: 100%; height: 220px; display: block; }
-  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--dim); margin-top: 6px; }
+  canvas.chart { width: 100%; height: 200px; display: block; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--dim); margin-top: 6px; }
   .legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 5px; }
-  .hint { color: var(--dim); font-size: 12px; margin: 6px 0 0; }
-  .off { color: var(--warn); }
+
+  .phonecol { position: sticky; top: 14px; }
+  .phone { width: 390px; max-width: 100%; margin: 0 auto; background: #000; border: 10px solid #24272d; border-radius: 38px; padding: 10px 0; box-shadow: 0 0 0 1px #3a3f48; }
+  .phone iframe { display: block; width: 100%; height: 760px; max-height: calc(100vh - 140px); border: 0; background: #fff; border-radius: 4px; }
+  .phonebar { display: flex; gap: 8px; justify-content: center; margin-top: 8px; flex-wrap: wrap; }
+  a.b { color: var(--text); text-decoration: none; }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>Virtual scale</h1>
+    <h1>Virtual espresso bench</h1>
     <span class="chip" id="clock">connecting</span>
     <span class="chip" id="mode"></span>
-    <a class="chip" id="phone" target="_blank">the scale's web page</a>
   </header>
 
-  <section>
-    <h2>Scale</h2>
-    <div class="oled">
-      <canvas class="screen" id="screen" width="128" height="32"></canvas>
-      <div class="asleep" id="asleep">Asleep. Tap the timer pad to wake it.</div>
-    </div>
-    <div class="pads">
-      <button class="pad" data-pin="4">Tare pad<small>tap: tare · hold ½ s: status · hold 5 s: WiFi</small></button>
-      <button class="pad" data-pin="3">Timer pad<small>tap: start / stop / reset · hold 1 s: sleep</small></button>
-    </div>
-    <p class="hint">Press and hold works like the real pads.</p>
-  </section>
+  <div class="col">
+    <section class="bench">
+      <h2>Machine and scale</h2>
+      <svg id="art" viewBox="0 0 300 250" aria-label="Espresso machine with the scale on its drip tray">
+        <rect x="20" y="4" width="260" height="96" rx="10" fill="#3b4049"/>
+        <rect x="20" y="4" width="260" height="14" rx="7" fill="#4a505a"/>
+        <circle id="lamp" cx="52" cy="40" r="7" fill="#333"/>
+        <text x="52" y="66" fill="#8b929c" font-size="10" text-anchor="middle">pump</text>
+        <circle id="relayLamp" cx="248" cy="40" r="7" fill="#333"/>
+        <text x="248" y="66" fill="#8b929c" font-size="10" text-anchor="middle" id="relayText">no relay</text>
+        <rect x="120" y="96" width="60" height="18" rx="4" fill="#9aa1ab"/>
+        <rect x="104" y="112" width="92" height="12" rx="5" fill="#2b2f35"/>
+        <rect x="196" y="114" width="60" height="7" rx="3" fill="#2b2f35"/>
+        <rect x="140" y="124" width="8" height="8" fill="#9aa1ab"/><rect x="152" y="124" width="8" height="8" fill="#9aa1ab"/>
+        <g id="stream"></g>
+        <g id="cupArt"></g>
+        <rect x="40" y="226" width="220" height="10" rx="3" fill="#4a505a"/>
+        <rect x="30" y="236" width="240" height="12" rx="3" fill="#2b2f35"/>
+        <text id="platformText" x="150" y="221" fill="#8b929c" font-size="10" text-anchor="middle"></text>
+      </svg>
+      <div class="scalebody">
+        <button class="pad" data-pin="4">TARE</button>
+        <div class="oled">
+          <canvas class="screen" id="screen" width="128" height="32"></canvas>
+          <div class="asleep" id="asleep">Asleep. Tap the right pad to wake it.</div>
+        </div>
+        <button class="pad" data-pin="3">TIMER</button>
+      </div>
+      <div class="padhelp">
+        <div>Tap: tare. Hold ½ s: status. Hold 5 s: WiFi on/off.</div>
+        <div>Tap: start, stop, clear. Hold 1 s: sleep.</div>
+      </div>
+      <button class="b brew" id="machine">Brew switch off</button>
+    </section>
 
-  <section>
-    <h2>On the platform</h2>
-    <div class="row"><label>Cup</label>
-      <button class="b" data-cup="0">Nothing</button>
-      <button class="b" data-cup="95">Espresso cup 95 g</button>
-      <button class="b" data-cup="300">Mug 300 g</button>
-      <button class="b" data-cup="40">Dosing cup 40 g</button>
-    </div>
-    <div class="row"><label>Extra</label>
-      <button class="b" id="beans">Beans 18 g</button>
-      <button class="b" id="bump">Bump</button>
-      <button class="b" id="empty">Empty the cup</button>
-    </div>
-    <div class="row"><label>Pour</label>
-      <button class="b" data-pour="0">None</button>
-      <button class="b" data-pour="0.08">Slow drips</button>
-      <button class="b" data-pour="2">Water 2 g/s</button>
-      <button class="b" data-pour="6">Water 6 g/s</button>
-    </div>
-  </section>
+    <section>
+      <h2>On the scale</h2>
+      <div class="row"><label>Cup</label>
+        <button class="b" data-cup="0">Nothing</button>
+        <button class="b" data-cup="95">Espresso cup</button>
+        <button class="b" data-cup="300">Mug</button>
+        <button class="b" data-cup="40">Dosing cup</button>
+      </div>
+      <div class="row"><label>Beans</label>
+        <input type="number" id="beanG" value="18" min="1" max="40" step="0.5"> g
+        <button class="b" id="beans">Pour beans in</button>
+      </div>
+      <div class="row"><label>Test weight</label>
+        <input type="number" id="calG" value="100" min="1"> g
+        <button class="b" id="calput">Put it on</button>
+      </div>
+      <div class="row"><label>Hands</label>
+        <button class="b" id="bump">Bump the cup</button>
+        <button class="b" id="empty">Empty the cup</button>
+      </div>
+      <div class="row"><label>Kettle</label>
+        <button class="b" data-pour="0">Off</button>
+        <button class="b" data-pour="0.08">Drips</button>
+        <button class="b" data-pour="2">2 g/s</button>
+        <button class="b" data-pour="6">6 g/s</button>
+      </div>
+      <p class="hint">To save a dose: dosing cup on, tare, pour the beans in, tare again. A new scale reads about 6% heavy until you calibrate it with the test weight (Settings → Scale on the phone).</p>
+    </section>
 
-  <section>
-    <h2>Espresso machine</h2>
-    <div class="row">
-      <button class="b big" id="machine">Brew switch off</button>
-    </div>
-    <div class="row"><label>Puck</label>
-      <button class="b" data-puck="normal">Normal</button>
-      <button class="b" data-puck="gusher">Gusher</button>
-      <button class="b" data-puck="choked">Choked</button>
-    </div>
-    <p class="hint">Each shot gets slightly different timing and flow. With a StopMyBru box present, the pump runs only while its relay is on.</p>
-  </section>
+    <section>
+      <h2>What really happens</h2>
+      <table id="readings"></table>
+    </section>
+  </div>
 
-  <section>
-    <h2>Phone and Bluetooth</h2>
-    <div class="row">
-      <button class="b" data-cmd="web_tare">Web tare</button>
-      <button class="b" data-cmd="web_start">Web start</button>
-      <button class="b" data-cmd="web_stop">Web stop</button>
-      <button class="b" data-cmd="ble_start">Bluetooth start</button>
-    </div>
-    <div class="row"><label>Calibrate</label>
-      <input type="number" id="calg" value="100" min="1"> g
-      <button class="b" id="calput">Put weight on</button>
-      <button class="b" id="cal">Calibrate</button>
-    </div>
-    <p class="hint">Calibrate the usual way: empty, web tare, put the weight on, then Calibrate.</p>
-  </section>
+  <div class="col">
+    <section>
+      <h2>Espresso machine settings</h2>
+      <div class="row"><label>Puck</label>
+        <button class="b" data-preset="normal">Normal</button>
+        <button class="b" data-preset="fast">Too coarse</button>
+        <button class="b" data-preset="slow">Too fine</button>
+      </div>
+      <div class="slider"><span>First drops after</span><input type="range" id="fill" min="1" max="15" step="0.5"><output></output></div>
+      <div class="slider"><span>Flow once running</span><input type="range" id="peak" min="0.3" max="6" step="0.1"><output></output></div>
+      <div class="slider"><span>Flow ramp-up</span><input type="range" id="ramp" min="0.3" max="4" step="0.1"><output></output></div>
+      <div class="slider"><span>Speeds up during shot</span><input type="range" id="slope" min="0" max="3" step="0.1"><output></output></div>
+      <div class="slider"><span>Drips after switch-off</span><input type="range" id="drip" min="0.3" max="3" step="0.1"><output></output></div>
+      <label class="check"><input type="checkbox" id="vary"> Vary each shot a little, like real pucks</label>
+      <label class="check"><input type="checkbox" id="barista"> Switch the machine off when the scale says Stop now, after
+        <input type="number" id="reaction" value="0.4" min="0" max="3" step="0.1"> s</label>
+      <p class="hint">Settings apply from the next shot.</p>
+    </section>
 
-  <section>
-    <h2>Readings</h2>
-    <table id="readings"></table>
-  </section>
+    <section>
+      <h2>Scale hardware</h2>
+      <div class="row"><label>HX711</label>
+        <button class="b" data-sps="10">10 readings/s</button>
+        <button class="b" data-sps="80">80 readings/s</button>
+      </div>
+      <div class="slider"><span>Battery</span><input type="range" id="battery" min="3.0" max="4.2" step="0.01"><output></output></div>
+      <div class="row"><label>StopMyBru</label>
+        <button class="b" data-smb="0">No box</button>
+        <button class="b" data-smb="1">Box paired</button>
+      </div>
+      <div class="row">
+        <button class="b" id="reboot">Restart scale</button>
+        <button class="b" id="forget">Restart and forget settings</button>
+      </div>
+      <p class="hint">Changing the HX711 rate or the box restarts the scale, as it would on the bench. Saved settings stay unless you forget them.</p>
+    </section>
 
-  <section>
-    <h2>Simulator</h2>
-    <div class="row"><label>HX711</label>
-      <button class="b" data-sps="10">10 readings/s</button>
-      <button class="b" data-sps="80">80 readings/s</button>
-    </div>
-    <div class="row"><label>StopMyBru</label>
-      <button class="b" data-smb="0">No box</button>
-      <button class="b" data-smb="1">Box paired</button>
-    </div>
-    <div class="row">
-      <button class="b" id="reboot">Restart scale</button>
-      <button class="b" id="forget">Restart and forget saved settings</button>
-    </div>
-    <p class="hint">Changing these restarts the firmware. Saved settings (calibration and the rest) are kept unless you choose to forget them.</p>
-  </section>
+    <section>
+      <h2>Bluetooth app</h2>
+      <div class="row"><label>App</label>
+        <button class="b" data-ble="0">Not connected</button>
+        <button class="b" data-ble="1">Connected</button>
+      </div>
+      <div class="row"><label>Sends</label>
+        <button class="b" data-cmd="ble_tare">Tare</button>
+        <button class="b" data-cmd="ble_start">Start</button>
+        <button class="b" data-cmd="ble_stop">Stop</button>
+        <button class="b" data-cmd="ble_reset">Reset</button>
+      </div>
+      <p class="hint">The commands a Bluetooth app such as Beanconqueror sends.</p>
+    </section>
 
-  <section class="wide">
-    <h2>Last 60 seconds</h2>
-    <canvas class="chart" id="chart"></canvas>
-    <div class="legend">
-      <span><i style="background:#7d8590"></i>real liquid in cup (g)</span>
-      <span><i style="background:#8fd8ff"></i>scale shows (g)</span>
-      <span><i style="background:#a5d6a7"></i>real flow ×10 (g/s)</span>
-      <span><i style="background:#43a047"></i>scale flow ×10 (g/s)</span>
-      <span><i style="background:#ffb74d"></i>timer (s)</span>
-    </div>
-  </section>
+    <section>
+      <h2>Last 60 seconds</h2>
+      <canvas class="chart" id="chart"></canvas>
+      <div class="legend">
+        <span><i style="background:#7d8590"></i>real liquid (g)</span>
+        <span><i style="background:#8fd8ff"></i>scale shows (g)</span>
+        <span><i style="background:#a5d6a7"></i>real flow ×10</span>
+        <span><i style="background:#43a047"></i>scale flow ×10</span>
+        <span><i style="background:#ffb74d"></i>timer (s)</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="col phonecol">
+    <section>
+      <h2>The scale's web page, on a phone</h2>
+      <div class="phone"><iframe id="phone" title="The scale's web page"></iframe></div>
+      <div class="phonebar">
+        <button class="b" id="phoneHome">Brewing</button>
+        <button class="b" id="phoneSettings">Settings</button>
+        <button class="b" id="phoneReload">Reload</button>
+        <a class="b" id="phoneTab" target="_blank" rel="noopener">Open in a tab</a>
+      </div>
+    </section>
+  </div>
 </main>
 <script>
 const $ = (s) => document.querySelector(s);
@@ -155,12 +224,19 @@ const $$ = (s) => document.querySelectorAll(s);
 const send = (cmd) => fetch("/cmd", { method: "POST", body: cmd });
 const restart = (o) => fetch("/restart", { method: "POST", body: JSON.stringify(o) });
 
-let st = {}, settings = { sps: 10, smb: false }, beans = false, calOn = false;
+let st = {}, settings = { sps: 10, smb: false }, beans = false, calOn = false, cfgLoaded = false;
 const hist = [];
+
+const scaleUrl = location.protocol + "//" + location.hostname + ":" + (+location.port + 1) + "/";
+const phone = $("#phone");
+phone.src = scaleUrl;
+$("#phoneTab").href = scaleUrl;
+$("#phoneHome").onclick = () => (phone.src = scaleUrl);
+$("#phoneSettings").onclick = () => (phone.src = scaleUrl + "settings.html");
+$("#phoneReload").onclick = () => phone.contentWindow.location.reload();
 
 const screen = $("#screen").getContext("2d");
 const img = screen.createImageData(128, 32);
-document.getElementById('phone').href = location.protocol + '//' + location.hostname + ':' + (+location.port + 1) + '/';
 let inv = 0, lastHex = null;
 function drawFrame(hex) {
   lastHex = hex;
@@ -176,53 +252,127 @@ function drawFrame(hex) {
 
 for (const pad of $$(".pad")) {
   const pin = pad.dataset.pin;
-  const down = (e) => { e.preventDefault(); pad.setPointerCapture?.(e.pointerId); pad.classList.add("held"); send("down " + pin); };
+  const down = (e) => {
+    e.preventDefault();
+    pad.classList.add("held");
+    send("down " + pin);
+    try { pad.setPointerCapture(e.pointerId); } catch (_) {}
+  };
   const up = () => { if (!pad.classList.contains("held")) return; pad.classList.remove("held"); send("up " + pin); };
   pad.addEventListener("pointerdown", down);
   pad.addEventListener("pointerup", up);
   pad.addEventListener("pointercancel", up);
 }
-for (const b of $$("[data-cup]")) b.onclick = () => { send("cup " + b.dataset.cup); };
+for (const b of $$("[data-cup]")) b.onclick = () => { beans = calOn = false; send("extra 0"); send("cup " + b.dataset.cup); };
 for (const b of $$("[data-pour]")) b.onclick = () => send("pour " + b.dataset.pour);
-for (const b of $$("[data-puck]")) b.onclick = () => send("puck " + b.dataset.puck);
 for (const b of $$("[data-cmd]")) b.onclick = () => send(b.dataset.cmd);
+for (const b of $$("[data-ble]")) b.onclick = () => send("ble " + b.dataset.ble);
 for (const b of $$("[data-sps]")) b.onclick = () => restart({ sps: +b.dataset.sps });
 for (const b of $$("[data-smb]")) b.onclick = () => restart({ smb: b.dataset.smb === "1" });
-$("#beans").onclick = () => { beans = !beans; calOn = false; send("extra " + (beans ? 18 : 0)); };
-$("#calput").onclick = () => { calOn = !calOn; beans = false; send("extra " + (calOn ? +$("#calg").value : 0)); };
-$("#cal").onclick = () => send("calibrate " + +$("#calg").value);
+$("#beans").onclick = () => { beans = !beans; calOn = false; send("extra " + (beans ? +$("#beanG").value : 0)); };
+$("#calput").onclick = () => { calOn = !calOn; beans = false; send("extra " + (calOn ? +$("#calG").value : 0)); };
 $("#bump").onclick = () => send("bump");
 $("#empty").onclick = () => send("empty");
 $("#machine").onclick = () => send("machine " + (st.machine ? 0 : 1));
 $("#reboot").onclick = () => restart({});
-$("#forget").onclick = () => { if (confirm("Forget calibration and all saved settings?")) restart({ forget: true }); };
+$("#forget").onclick = () => { if (confirm("Forget calibration, dose, shots and all saved settings?")) restart({ forget: true }); };
+
+// Machine settings. The sim works in its own units; the sliders show what a barista would.
+const PRESETS = {
+  normal: { fill: 6, peak: 2, ramp: 1.5, slope: 1.2, drip: 0.9 },
+  fast: { fill: 3, peak: 4.5, ramp: 1, slope: 1, drip: 0.9 },
+  slow: { fill: 11, peak: 0.8, ramp: 2.5, slope: 0.5, drip: 0.9 },
+};
+const unit = { fill: " s", peak: " g/s", ramp: " s", slope: " %/s", drip: " s", battery: " V" };
+const sliders = ["fill", "peak", "ramp", "slope", "drip"];
+function showSlider(id) { const el = $("#" + id); el.nextElementSibling.textContent = (+el.value).toFixed(id === "battery" ? 2 : 1) + unit[id]; }
+function sendMachine() {
+  const v = Object.fromEntries(sliders.map((k) => [k, +$("#" + k).value]));
+  send(`machine_cfg ${v.fill} ${v.peak} ${v.ramp} ${v.slope / 100} ${v.drip} ${$("#vary").checked ? 1 : 0}`);
+  for (const b of $$("[data-preset]")) {
+    const p = PRESETS[b.dataset.preset];
+    b.classList.toggle("sel", sliders.every((k) => Math.abs(p[k] - v[k]) < 0.05));
+  }
+}
+for (const k of sliders) $("#" + k).oninput = () => { showSlider(k); sendMachine(); };
+$("#vary").onchange = sendMachine;
+for (const b of $$("[data-preset]")) b.onclick = () => {
+  const p = PRESETS[b.dataset.preset];
+  for (const k of sliders) { $("#" + k).value = p[k]; showSlider(k); }
+  sendMachine();
+};
+const sendBarista = () => send(`barista ${$("#barista").checked ? 1 : 0} ${+$("#reaction").value || 0}`);
+$("#barista").onchange = sendBarista;
+$("#reaction").onchange = sendBarista;
+$("#battery").oninput = () => { showSlider("battery"); send("battery " + $("#battery").value); };
+
+function loadSettings(s) {
+  const c = s.machine_cfg;
+  if (!c) return;
+  [$("#fill").value, $("#peak").value, $("#ramp").value, $("#slope").value, $("#drip").value] = [c[0], c[1], c[2], c[3] * 100, c[4]];
+  $("#vary").checked = !!s.vary;
+  $("#barista").checked = !!s.barista;
+  $("#battery").value = s.battery;
+  for (const k of [...sliders, "battery"]) showSlider(k);
+  for (const b of $$("[data-preset]")) {
+    const p = PRESETS[b.dataset.preset];
+    b.classList.toggle("sel", sliders.every((k) => Math.abs(p[k] - +$("#" + k).value) < 0.05));
+  }
+  cfgLoaded = true;
+}
 
 const f = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v) ? "–" : (+v).toFixed(d));
+function drawBench() {
+  const flow = st.flow_true || 0, cup = st.cup || 0;
+  $("#lamp").setAttribute("fill", st.pump ? "#4caf50" : "#333");
+  $("#relayLamp").setAttribute("fill", settings.smb ? (st.relay ? "#4caf50" : "#ef6c57") : "#333");
+  $("#relayText").textContent = settings.smb ? "relay " + (st.relay ? "on" : "off") : "no relay";
+  const w = Math.min(7, 0.8 + flow * 1.3);
+  const top = 132, bottom = cup ? (cup >= 300 ? 150 : cup >= 95 ? 180 : 196) : 224;
+  $("#stream").innerHTML = flow > 0.02 ? (st.pour > 0
+    ? `<line x1="230" y1="${top}" x2="150" y2="${bottom}" stroke="#6fa8dc" stroke-width="${w}" stroke-linecap="round"/>`
+    : `<line x1="146" y1="${top}" x2="146" y2="${bottom}" stroke="#a0663a" stroke-width="${w / 2}"/><line x1="156" y1="${top}" x2="156" y2="${bottom}" stroke="#a0663a" stroke-width="${w / 2}"/>`) : "";
+  let art = "";
+  if (cup) {
+    const [cw, ch, cap] = cup >= 300 ? [80, 76, 300] : cup >= 95 ? [56, 46, 120] : [44, 30, 60];
+    const x = 150 - cw / 2, y = 226 - ch, fill = Math.min(1, (st.liquid || 0) / cap) * (ch - 4);
+    art += `<rect x="${x}" y="${y}" width="${cw}" height="${ch}" rx="5" fill="#dfe3e8"/>`;
+    if (fill > 0) art += `<rect x="${x + 3}" y="${226 - 3 - fill}" width="${cw - 6}" height="${fill}" rx="2" fill="#6b3f1f"/>`;
+    if (cup >= 95 && cup < 300) art += `<path d="M ${x + cw} ${y + 10} q 16 4 0 26" stroke="#dfe3e8" stroke-width="5" fill="none"/>`;
+  }
+  if (st.extra > 0.5) art += `<text x="150" y="${cup ? 226 - (cup >= 300 ? 82 : cup >= 95 ? 52 : 36) : 216}" fill="#c9a27a" font-size="11" text-anchor="middle">+${f(st.extra, 0)} g ${beans ? "beans" : calOn ? "test weight" : "hand"}</text>`;
+  $("#cupArt").innerHTML = art;
+  $("#platformText").textContent = cup ? "" : "empty platform";
+}
+
 function render() {
   $("#asleep").style.display = st.asleep ? "flex" : "none";
-  $("#clock").textContent = st.asleep ? "asleep" : "running · " + f(st.t, 0) + " s since boot";
+  $("#clock").textContent = st.asleep ? "scale asleep" : "scale on · " + f(st.t, 0) + " s since boot";
   $("#mode").textContent = settings.sps + " readings/s · " + (settings.smb ? "StopMyBru paired" : "no StopMyBru");
-  $("#machine").textContent = st.machine ? (st.pump ? "Brew switch on · pumping" : "Brew switch on · pump held off by relay") : "Brew switch off";
+  $("#machine").textContent = st.machine ? (st.pump ? "Brew switch on · pumping" : "Brew switch on · relay holds the pump off") : "Brew switch off";
   $("#machine").classList.toggle("sel", !!st.machine);
   for (const b of $$("[data-cup]")) b.classList.toggle("sel", Math.abs(st.cup - b.dataset.cup) < 0.01);
   for (const b of $$("[data-pour]")) b.classList.toggle("sel", Math.abs(st.pour - b.dataset.pour) < 0.001);
-  for (const b of $$("[data-puck]")) b.classList.toggle("sel", st.puck === b.dataset.puck);
   for (const b of $$("[data-sps]")) b.classList.toggle("sel", settings.sps == b.dataset.sps);
   for (const b of $$("[data-smb]")) b.classList.toggle("sel", settings.smb == (b.dataset.smb === "1"));
+  for (const b of $$("[data-ble]")) b.classList.toggle("sel", (st.ble ? "1" : "0") === b.dataset.ble);
   $("#beans").classList.toggle("sel", beans);
+  $("#beans").textContent = beans ? "Take the beans out" : "Pour beans in";
   $("#calput").classList.toggle("sel", calOn);
+  $("#calput").textContent = calOn ? "Take it off" : "Put it on";
   if (st.asleep) return;
+  drawBench();
   const rows = [
     ["Scale shows", f(st.shown, 2) + " g"],
-    ["Total on the platform", f(st.truth, 1) + " g"],
-    ["Liquid in the cup", f(st.liquid, 1) + " g"],
+    ["Really on the platform", f(st.truth, 1) + " g"],
+    ["Coffee or water in the cup", f(st.liquid, 1) + " g"],
     ["Flow: scale / real", f(st.flow, 2) + " / " + f(st.flow_true, 2) + " g/s"],
-    ["Timer", f(st.timer, 1) + " s" + (st.running ? " running" : "")],
+    ["Timer", f(st.timer, 1) + " s" + (st.running ? ", running" : "")],
     ["Time to first drop", st.first_drop == null ? "–" : f(st.first_drop, 1) + " s"],
-    ["Dose · target · ratio", f(st.dose) + " g · " + f(st.target) + " g · " + (st.ratio == null ? "–" : "1:" + f(st.ratio, 2))],
-    ["Stop cue", st.cue ? "STOP" : "–"],
+    ["Dose, target, ratio", f(st.dose) + " g, " + f(st.target) + " g, " + (st.ratio == null ? "–" : "1:" + f(st.ratio, 2))],
+    ["Stop cue", st.cue ? "STOP NOW" : "–"],
     ["Shots saved", st.shots ?? "–"],
-    ["Pump · relay", (st.pump ? "on" : "off") + " · " + (settings.smb ? (st.relay ? "on" : "off") : "no box")],
+    ["Battery", f(st.battery, 2) + " V"],
   ];
   $("#readings").innerHTML = rows.map(([k, v]) => `<tr><td class="k">${k}</td><td>${v}</td></tr>`).join("");
 }
@@ -237,7 +387,7 @@ function drawChart() {
   const t1 = hist[hist.length - 1].t, t0 = t1 - 60;
   const ymax = Math.max(50, ...hist.map((p) => Math.max(p.shown, p.liquid, p.timer, p.flow_true * 10))) * 1.05;
   const X = (t) => ((t - t0) / 60) * (w - 30) + 30, Y = (v) => h - 18 - (v / ymax) * (h - 26);
-  cx.strokeStyle = "#2b3038"; cx.fillStyle = "#8b929c"; cx.font = "11px system-ui"; cx.lineWidth = 1;
+  cx.strokeStyle = "#2a2f37"; cx.fillStyle = "#8b929c"; cx.font = "11px system-ui"; cx.lineWidth = 1;
   for (let v = 0; v < ymax; v += ymax > 120 ? 50 : 10) { cx.beginPath(); cx.moveTo(30, Y(v)); cx.lineTo(w, Y(v)); cx.stroke(); cx.fillText(v, 2, Y(v) + 4); }
   const line = (key, color, k = 1, width = 1.5) => {
     cx.strokeStyle = color; cx.lineWidth = width; cx.beginPath();
@@ -256,6 +406,7 @@ function connect() {
     if (s.inv !== undefined && s.inv !== inv) { inv = s.inv; if (!s.frame && lastHex) drawFrame(lastHex); }
     if (s.frame) drawFrame(s.frame);
     st = s;
+    if (!cfgLoaded && s.machine_cfg) loadSettings(s);
     if (!s.asleep && s.t !== undefined) {
       if (hist.length && s.t < hist[hist.length - 1].t) hist.length = 0;
       hist.push({ t: s.t, shown: s.shown, liquid: s.liquid, flow: s.flow, flow_true: s.flow_true, timer: s.timer });

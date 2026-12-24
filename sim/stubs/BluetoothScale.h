@@ -1,10 +1,11 @@
 #pragma once
 #include <Arduino.h>
+#include "world.h"
 class Scale;
 class Display;
 class Brew;
 
-// Bluetooth is not simulated; the tests drive Bluetooth commands through the adapter.
+// Bluetooth is not simulated; the simulator drives Bluetooth commands through the adapter.
 class BluetoothScale {
 public:
     void begin() {}
@@ -14,7 +15,7 @@ public:
     void setBrew(Brew*) {}
     void update() {}
     void end() {}
-    bool isConnected() { return false; }
+    bool isConnected() { return W.bleConnected; }
     void sendWeight(float) {}
     int getBluetoothSignalStrength() { return 0; }
     String getBluetoothConnectionInfo() { return "{}"; }

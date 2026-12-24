@@ -28,6 +28,9 @@ struct World {
     double mainsAmp = 0.3;          // g, 50 Hz pump ripple
     bool hx711Present = true;
 
+    double batteryV = 3.95;
+    bool bleConnected = false;
+
     // things on the platform
     double cup = 0;
     double liquid = 0;

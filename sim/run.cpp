@@ -512,9 +512,15 @@ static void loadNvs(const std::string& path) {
     }
 }
 
-static ShotProfile liveProfile(std::mt19937& rng, const std::string& kind) {
-    ShotProfile p = profile(rng, kind == "gusher");
-    if (kind == "choked") { p.fill = 10 + 3 * std::uniform_real_distribution<double>(0, 1)(rng); p.peak = 0.7; }
+// The machine's settings, with a little shot-to-shot spread when vary is on.
+static ShotProfile liveProfile(std::mt19937& rng, const ShotProfile& base, bool vary) {
+    if (!vary) return base;
+    std::normal_distribution<double> n(0, 1);
+    ShotProfile p = base;
+    p.fill = std::max(0.5, base.fill * (1 + 0.12 * n(rng)));
+    p.peak = std::max(0.1, base.peak * (1 + 0.10 * n(rng)));
+    p.ramp = std::max(0.2, base.ramp * (1 + 0.15 * n(rng)));
+    p.slope = base.slope * (1 + 0.3 * n(rng));
     return p;
 }
 
@@ -535,9 +541,13 @@ static int live(const std::string& nvs, bool smb) {
 
     if (!nvs.empty()) loadNvs(nvs);
     if (smb) { pairSmb(); W.smbPresent = true; }
+    // Unlike in the tests, this load cell doesn't match the firmware's default factor, so it needs calibrating.
+    W.calib = 4450;
     std::mt19937 rng(W.rng());
-    std::string puck = "normal";
-    double bumpUntil = -1, baseExtra = 0;
+    ShotProfile base;
+    bool vary = true, barista = false;
+    double reaction = 0.4, stopAt = -1;
+    double bumpUntil = -1, baseExtra = 0, nextCup = -1, nextCupAt = 0;
     double downAt[16] = {};
     unsigned long lastFrame = ~0ul;
     double nextOut = 0;
@@ -552,7 +562,9 @@ static int live(const std::string& nvs, bool smb) {
           << ",\"running\":" << (fw_timer_running() ? 1 : 0) << ",\"pump\":" << (W.pumpOn() ? 1 : 0)
           << ",\"machine\":" << (W.machineSwitch ? 1 : 0) << ",\"relay\":" << (W.relay ? 1 : 0)
           << ",\"smb\":" << (W.smbPresent ? 1 : 0) << ",\"cue\":" << (fw_cue() ? 1 : 0)
-          << ",\"inv\":" << (W.inverted ? 1 : 0) << ",\"pour\":" << W.pourRate << ",\"sps\":" << W.sps << ",\"puck\":\"" << puck << "\"";
+          << ",\"inv\":" << (W.inverted ? 1 : 0) << ",\"pour\":" << W.pourRate << ",\"sps\":" << W.sps << ",\"battery\":" << W.batteryV
+          << ",\"ble\":" << (W.bleConnected ? 1 : 0) << ",\"barista\":" << (barista ? 1 : 0) << ",\"vary\":" << (vary ? 1 : 0)
+          << ",\"machine_cfg\":[" << base.fill << "," << base.peak << "," << base.ramp << "," << base.slope << "," << base.dripTau << "]";
         auto num = [&](const char* k, double v) { o << ",\"" << k << "\":"; if (std::isnan(v)) o << "null"; else o << v; };
         num("dose", fw_dose());
         num("target", fw_target());
@@ -578,15 +590,28 @@ static int live(const std::string& nvs, bool smb) {
         if (c == "tap") W.padUntil[(int)v] = W.t + 0.15;
         else if (c == "down") { downAt[(int)v & 15] = W.t; W.padUntil[(int)v & 15] = 1e18; }
         else if (c == "up") W.padUntil[(int)v & 15] = std::max(W.t, downAt[(int)v & 15] + 0.12);
-        else if (c == "cup") { W.cup = v; W.liquid = 0; }
+        else if (c == "cup") {
+            // Hands lift the old cup off before the new one goes down.
+            if (W.truth() > 0.5 && v > 0) { W.cup = W.liquid = W.extra = baseExtra = 0; nextCup = v; nextCupAt = W.t + 0.8; }
+            else { W.cup = v; W.liquid = 0; nextCup = -1; }
+        }
         else if (c == "empty") W.liquid = 0;
         else if (c == "extra") { baseExtra = v; if (bumpUntil < 0) W.extra = v; }
         else if (c == "bump") { bumpUntil = W.t + 0.3; W.extra = baseExtra + 25; }
         else if (c == "pour") W.pourRate = v;
-        else if (c == "machine") { if (v && !W.machineSwitch) W.shot = liveProfile(rng, puck); W.machineSwitch = v != 0; }
-        else if (c == "puck") { in.clear(); in.seekg(0); in >> c >> puck; }
+        else if (c == "machine") {
+            if (v && !W.machineSwitch) W.shot = liveProfile(rng, base, vary);
+            W.machineSwitch = v != 0;
+            stopAt = -1;
+        }
+        else if (c == "machine_cfg") { base.fill = v; in >> base.peak >> base.ramp >> base.slope >> base.dripTau >> vary; }
+        else if (c == "barista") { barista = v != 0; in >> reaction; }
+        else if (c == "battery") W.batteryV = v;
+        else if (c == "ble") W.bleConnected = v != 0;
+        else if (c == "ble_stop") fw_ble_stop();
+        else if (c == "ble_reset") fw_ble_reset();
         else if (c == "drift") W.driftPerMin = v;
-        else if (c == "web_tare") fw_web_tare();
+        else if (c == "web_tare" || c == "ble_tare") fw_web_tare();
         else if (c == "web_start") fw_web_start();
         else if (c == "web_stop") fw_web_stop();
         else if (c == "ble_start") fw_ble_start();
@@ -605,6 +630,10 @@ static int live(const std::string& nvs, bool smb) {
             { std::lock_guard<std::mutex> g(m); batch.swap(cmds); }
             for (auto& line : batch) if (!handle(line)) { if (!nvs.empty()) saveNvs(nvs); return 0; }
             if (bumpUntil > 0 && W.t >= bumpUntil) { W.extra = baseExtra; bumpUntil = -1; }
+            if (nextCup >= 0 && W.t >= nextCupAt) { W.cup = nextCup; W.liquid = 0; nextCup = -1; }
+            // A barista who switches the machine off when the scale says stop, a moment late.
+            if (barista && W.machineSwitch && stopAt < 0 && fw_cue()) stopAt = W.t + reaction;
+            if (stopAt > 0 && W.t >= stopAt) { W.machineSwitch = false; stopAt = -1; }
             loop();
             if (W.t >= nextOut) {
                 nextOut = W.t + 0.05;

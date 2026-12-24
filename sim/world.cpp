@@ -127,8 +127,9 @@ void yield() {}
 void pinMode(uint8_t, uint8_t) {}
 int digitalRead(uint8_t pin) { return pin < 16 && W.t < W.padUntil[pin] ? HIGH : LOW; }
 void digitalWrite(uint8_t, uint8_t) {}
-int analogRead(uint8_t) { return 2451; }
-uint32_t analogReadMilliVolts(uint8_t) { return 1975; }
+// The battery sits behind a 1:2 divider on a 3.3 V, 12-bit ADC.
+int analogRead(uint8_t) { return (int)(W.batteryV / 6.6 * 4095 + 0.5); }
+uint32_t analogReadMilliVolts(uint8_t) { return (uint32_t)(W.batteryV * 500); }
 void analogSetAttenuation(int) {}
 void analogSetPinAttenuation(uint8_t, int) {}
 void analogReadResolution(int) {}

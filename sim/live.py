@@ -32,6 +32,7 @@ class Sim:
         self.frame = None
         self.sps, self.smb = 10, False
         self.web = []
+        self.sticky = {}
         self.replies = {}
         self.ids = itertools.count(1)
 
@@ -50,9 +51,10 @@ class Sim:
                                          text=True, bufsize=1, env=env)
             self.last = {"asleep": 0}
             threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
-            if self.web:
-                self.proc.stdin.write(f"sse {len(self.web)}\n")
-                self.proc.stdin.flush()
+            # A restart is a fresh firmware boot, but the bench around it stays as it was.
+            for cmd in [*self.sticky.values(), f"sse {len(self.web)}"]:
+                self.proc.stdin.write(cmd + "\n")
+            self.proc.stdin.flush()
 
     def stop(self):
         if self.proc and self.proc.poll() is None:
@@ -91,7 +93,12 @@ class Sim:
         for q in list(self.clients):
             q.put(line)
 
+    STICKY = {"machine_cfg", "barista", "battery", "ble", "cup", "extra", "pour"}
+
     def send(self, cmd):
+        word = cmd.split(" ", 1)[0]
+        if word in self.STICKY:
+            self.sticky[word] = cmd
         if self.last.get("asleep"):
             # The timer pad wakes the scale from deep sleep, which is a fresh boot.
             if cmd.split()[:2] in (["tap", "3"], ["down", "3"]):
@@ -236,6 +243,7 @@ class Handler(BaseHTTPRequestHandler):
             if o.get("forget"):
                 self.sim.stop()
                 self.sim.nvs.unlink(missing_ok=True)
+                shutil.rmtree(self.sim.fs, ignore_errors=True)
             self.sim.start(o.get("sps"), o.get("smb"))
         self.send_response(204)
         self.end_headers()
