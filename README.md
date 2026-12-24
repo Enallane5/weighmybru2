@@ -20,6 +20,12 @@ This scale was designed to be used in conjunction with GaggiMate, but can also b
 <img src="docs/assets/weighmybru.jpg" alt="WeighMyBru Dashboard" width="700" />
 </p>
 
+## This version
+
+This is a modified version of WeighMyBru by 031devstudios, tuned for using the scale on its own for espresso. It reads every HX711 sample, starts and stops the shot timer by itself, saves your dose and shows the ratio, cues you when to stop, and keeps a shot history you can download as CSV. The web page is a single brewing screen plus settings and works without internet. GaggiMate and StopMyBru work as before.
+
+The web installer on weighmybru.com installs the original firmware, not this one. Build and flash this version with PlatformIO as below. `sim/` holds a PC simulator of the scale: `python sim/simtest.py` runs the tests and `python sim/live.py` gives you a virtual scale in the browser.
+
 ## Documentation
 
 The documentation, build video guide, flashing software etc. can be found on the website. 
@@ -28,10 +34,13 @@ The documentation, build video guide, flashing software etc. can be found on the
 
 ## Features
 
-- Webserver via WiFi
+- Webserver via WiFi, with live readings and an optional hotspot password
 - Bluetooth connectivity to GaggiMate
 - Calibration via webserver
 - Real-time flowrate display
+- Automatic shot timer, time to first drop when started by hand
+- Dose, ratio and target yield, with a stop cue that learns your drip
+- Shot history with CSV export
 - Adjustable decimal point readings
 - Different modes for to cater for espresso and pour-overs
 
@@ -121,3 +130,7 @@ For advanced users or development, continue with the PlatformIO instructions bel
 |  4  | M2 Washers (Used for HX711)       |
 
 \* Bottom has 2 options - The supported option has engineered supports, while the standard option requires you to slice with your own supports.
+
+## License
+
+[CC BY-NC-SA 4.0](LICENSE). Original design and firmware by 031devstudios; this version is modified.
