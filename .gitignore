@@ -13,3 +13,4 @@ build-output/
 sim/.build/
 sim/.gfx/
 sim_fs/
+sim/__pycache__/

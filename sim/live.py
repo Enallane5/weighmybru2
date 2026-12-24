@@ -3,7 +3,7 @@
     python sim/live.py            then open http://localhost:8800
     python sim/live.py --stock    the original firmware from the master branch
 """
-import argparse, json, os, queue, subprocess, sys, threading
+import argparse, json, os, queue, shutil, subprocess, sys, threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -137,9 +137,11 @@ def main():
     work = Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
     variant = "stock" if a.stock else "new"
-    exe = simtest.build(variant, work)
-    sim = Sim(exe, work / f"live_{variant}")
-    sim.work.mkdir(parents=True, exist_ok=True)
+    live = work / f"live_{variant}"
+    live.mkdir(parents=True, exist_ok=True)
+    # Run a copy so the tests can rebuild while the live scale is open.
+    exe = Path(shutil.copy(simtest.build(variant, work), live / "wmbsim_live.exe"))
+    sim = Sim(exe, live)
     sim.start()
     Handler.sim = sim
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)

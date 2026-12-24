@@ -16,6 +16,11 @@ public:
     uint32_t sampleTime() const { return lastSampleMs; }
     float sampleRate() const { return intervalMs > 0 ? 1000.0f / intervalMs : 0; }
     bool fastRate() const { return intervalMs > 0 && intervalMs < 40; }
+    // How far the readings trail the platform: the HX711's own filter plus ours.
+    uint32_t latencyMs() const {
+        int n = currentFilterState == BREWING ? scaled(medianSamples) : scaled(averageSamples);
+        return (uint32_t)(intervalMs * (2.0f + (n - 1) * 0.5f));
+    }
 
     // Tare and calibration run over the next readings instead of blocking.
     // Both may be requested from any task; the work happens in update().

@@ -17,4 +17,5 @@ private:
     int head = 0, count = 0;
     float flowRate = 0;
     float peak = 0;
+    uint32_t settleUntil = 0;
 };

@@ -4,7 +4,10 @@ void FlowRate::update(float weight, uint32_t ms) {
     if (count) {
         float prev = w[(head - 1 + N) % N];
         // A cup placed or lifted is not flow.
-        if (fabsf(weight - prev) > 5.0f || weight < peak - 1.0f) clear();
+        if (fabsf(weight - prev) > 5.0f || weight < peak - 1.0f) {
+            clear();
+            settleUntil = ms + 500;
+        }
     }
     w[head] = weight;
     t[head] = ms;
@@ -33,7 +36,7 @@ void FlowRate::update(float weight, uint32_t ms) {
     }
     bool enough = count >= 3 && ms - t[(head - count + N) % N] >= 300;
     float f = enough && den > 0 ? (float)(num / den * 1000.0) : 0;
-    flowRate = fabsf(f) < 0.05f ? 0 : f;
+    flowRate = fabsf(f) < 0.05f || (int32_t)(ms - settleUntil) < 0 ? 0 : f;
 }
 
 void FlowRate::shift(float grams) {

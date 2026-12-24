@@ -18,11 +18,15 @@ public:
         REQ_RESET = 16,
         REQ_BUTTON = 32,      // timer pad: start, stop, reset in turn
     };
-    enum State : uint8_t { IDLE, RUNNING, ENDING, DONE };
+    enum State : uint8_t { IDLE, RUNNING, DONE };
 
     Brew(Scale& scale, FlowRate& flow, SmbComms& smb);
     void begin();
     void request(uint8_t r) { pending.fetch_or(r); }
+    void button(uint32_t pressedMs) {
+        buttonMs = pressedMs;
+        pending.fetch_or(REQ_BUTTON);
+    }
     void loop();
     void onReading(float weight, float flow, uint32_t ms);
     void beforeSleep();
@@ -32,19 +36,68 @@ public:
     uint32_t elapsedMs() const;
     float seconds() const { return elapsedMs() / 1000.0f; }
     float averageFlow() const;
+    float firstDropSeconds() const;     // NAN unless a manual start has seen its first drops
+    bool manualStart() const { return manual; }
+    bool justFinished();                // true once per shot, when it is final
+
+    float dose() const { return doseG; }
+    uint32_t doseSetAt() const { return doseMs; }
+    float target() const { return doseG > 0 ? doseG * ratioSet : targetSet; }
+    float yield() const { return st == DONE ? finalG : (st == RUNNING ? lastWeight : 0); }
+    float ratio() const { return doseG > 0 && st != IDLE ? yield() / doseG : NAN; }
+    bool cue() const { return cueOn; }
+    float lagSeconds() const { return lag; }
+
+    float ratioSetting() const { return ratioSet; }
+    float targetSetting() const { return targetSet; }
+    bool autoStart() const { return autoOn; }
+    void setDose(float g);
+    void setRatio(float r);
+    void setTarget(float g);
+    void setAutoStart(bool on);
+    void resetLearning();
 
 private:
     Scale& scale;
     FlowRate& flow;
     SmbComms& smb;
     std::atomic<uint8_t> pending{0};
+    volatile uint32_t buttonMs = 0;
     State st = IDLE;
-    uint32_t startMs = 0, endMs = 0;
-    uint32_t flowMs = 0, lastMs = 0;
-    float flowWeight = 0, lastWeight = 0;
+    bool manual = false;
 
-    void start(bool pump, uint32_t at);
+    uint32_t startMs = 0, endMs = 0, dropMs = 0;
+    uint32_t lastMs = 0, quietSince = 0, tareMs = 0, stepMs = 0;
+    float lastWeight = 0;
+
+    // Resting weight, when the weight rose past the start and end of the onset fit, and the fit sums.
+    float base = 0;
+    bool baseSet = false;
+    uint32_t cross1 = 0, cross2 = 0;
+    int fn = 0;
+    double fx = 0, fy = 0, fxy = 0, fxx = 0;
+    float peakFlow = 0;
+
+    float doseG = 0, ratioSet = 2.0f, targetSet = 36.0f;
+    uint32_t doseMs = 0;
+    float minSinceTare = 0;
+    bool containerTared = false;
+    bool autoOn = true;
+
+    bool cueOn = false;
+    uint32_t cueMs = 0;
+    float cueWeight = 0, cueFlow = 0, lag = 1.2f;
+    bool stoppedAfterCue = false;
+
+    float finalG = 0;
+    bool finalized = false, finishedFlag = false;
+
+    void start(bool pump, uint32_t at, bool byHand);
     void stop(uint32_t at);
     void reset();
     void tare();
+    void trackOnset(float w, float q, uint32_t ms);
+    uint32_t onset() const;
+    void finalize();
+    void save();
 };
