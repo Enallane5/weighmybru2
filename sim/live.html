@@ -159,11 +159,13 @@ const hist = [];
 
 const screen = $("#screen").getContext("2d");
 const img = screen.createImageData(128, 32);
+let inv = 0, lastHex = null;
 function drawFrame(hex) {
+  lastHex = hex;
   for (let i = 0; i < 512; i++) {
     const b = parseInt(hex.substr(i * 2, 2), 16), x = i % 128, page = i >> 7;
     for (let bit = 0; bit < 8; bit++) {
-      const p = ((page * 8 + bit) * 128 + x) * 4, on = (b >> bit) & 1;
+      const p = ((page * 8 + bit) * 128 + x) * 4, on = ((b >> bit) & 1) ^ inv;
       img.data[p] = on ? 143 : 0; img.data[p + 1] = on ? 216 : 0; img.data[p + 2] = on ? 255 : 0; img.data[p + 3] = 255;
     }
   }
@@ -249,6 +251,7 @@ function connect() {
   es.onmessage = (e) => {
     const s = JSON.parse(e.data);
     if (s.settings) settings = s.settings;
+    if (s.inv !== undefined && s.inv !== inv) { inv = s.inv; if (!s.frame && lastHex) drawFrame(lastHex); }
     if (s.frame) drawFrame(s.frame);
     st = s;
     if (!s.asleep && s.t !== undefined) {

@@ -51,6 +51,7 @@ struct World {
     std::vector<uint8_t> frame = std::vector<uint8_t>(512);
     unsigned long framePushes = 0;
     bool asleep = false;
+    bool inverted = false;
 
     // ESP-NOW log as seen by the relay box
     std::vector<std::pair<double, uint8_t>> smbRx;

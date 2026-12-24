@@ -12,6 +12,7 @@
 #define SSD1306_DISPLAYON 0xAF
 
 void sim_oled_frame(const uint8_t* buf);
+void sim_oled_invert(bool on);
 
 class Adafruit_SSD1306 : public Adafruit_GFX {
 public:
@@ -19,7 +20,7 @@ public:
     bool begin(uint8_t = SSD1306_SWITCHCAPVCC, uint8_t = 0x3C, bool = true, bool = true) { return true; }
     void clearDisplay() { memset(buf, 0, sizeof buf); }
     void display() { pushes++; sim_oled_frame(buf); }
-    void invertDisplay(bool) {}
+    void invertDisplay(bool on) { sim_oled_invert(on); }
     void dim(bool) {}
     void ssd1306_command(uint8_t) {}
     uint8_t* getBuffer() { return buf; }

@@ -72,6 +72,13 @@ private:
     
     class Brew* brew = nullptr;
     float getTimerSeconds() const;
+    uint8_t lastFrame[128 * 32 / 8];
+    bool lastFrameValid = false;
+    bool inverted = false;
+    uint32_t doseShown = 0;
+    void push();
+    void showDoseMessage(float grams);
+    void showSummary();
     
     // Status page system
     bool showingStatusPage;

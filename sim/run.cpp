@@ -547,7 +547,7 @@ static int live(const std::string& nvs, bool smb) {
           << ",\"running\":" << (fw_timer_running() ? 1 : 0) << ",\"pump\":" << (W.pumpOn() ? 1 : 0)
           << ",\"machine\":" << (W.machineSwitch ? 1 : 0) << ",\"relay\":" << (W.relay ? 1 : 0)
           << ",\"smb\":" << (W.smbPresent ? 1 : 0) << ",\"cue\":" << (fw_cue() ? 1 : 0)
-          << ",\"pour\":" << W.pourRate << ",\"sps\":" << W.sps << ",\"puck\":\"" << puck << "\"";
+          << ",\"inv\":" << (W.inverted ? 1 : 0) << ",\"pour\":" << W.pourRate << ",\"sps\":" << W.sps << ",\"puck\":\"" << puck << "\"";
         auto num = [&](const char* k, double v) { o << ",\"" << k << "\":"; if (std::isnan(v)) o << "null"; else o << v; };
         num("dose", fw_dose());
         num("target", fw_target());

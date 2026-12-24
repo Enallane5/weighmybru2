@@ -95,7 +95,7 @@ bool Display::begin() {
     display->setCursor(centerX2, line2Y);
     display->print(line2);
     
-    display->display();
+    push();
     
     Serial.println("SSD1306 display initialized on SDA:" + String(sdaPin) + " SCL:" + String(sclPin));
     
@@ -139,14 +139,25 @@ void Display::update() {
         }
     }
     
-    // Show status page if active
+    if (brew) {
+        bool cue = brew->cue() && brew->running();
+        if (cue != inverted) {
+            inverted = cue;
+            display->invertDisplay(cue);
+        }
+        if (brew->doseSetAt() != doseShown) {
+            doseShown = brew->doseSetAt();
+            if (doseShown) showDoseMessage(brew->dose());
+        }
+    }
+
+    if (showingMessage) return;
     if (showingStatusPage) {
         showStatusPage();
-    }
-    // Show normal weight display when not showing message or status page
-    else if (!showingMessage && scalePtr != nullptr) {
-        float weight = scalePtr->getCurrentWeight();
-        showWeightWithFlowAndTimer(weight);
+    } else if (brew && brew->state() == Brew::DONE) {
+        showSummary();
+    } else if (scalePtr != nullptr) {
+        showWeightWithFlowAndTimer(scalePtr->getCurrentWeight());
     }
 }
 
@@ -189,7 +200,7 @@ void Display::showMessage(const String& message, int duration) {
         currentLine++;
     }
     
-    display->display();
+    push();
     
     // Update duration for this message
     if (duration > 0) {
@@ -234,7 +245,7 @@ void Display::showBatteryLowMessage(float voltage, int duration) {
     display->setCursor(centerX2, line2Y);
     display->print(line2);
     
-    display->display();
+    push();
     
     // Set message state for auto-clearing
     currentMessage = line1 + " " + line2;
@@ -285,7 +296,7 @@ void Display::showSleepCountdown(int seconds) {
     display->setCursor(centerX2, line2Y);
     display->print(line2);
     
-    display->display();
+    push();
 }
 
 void Display::showSleepMessage() {
@@ -327,7 +338,7 @@ void Display::showSleepMessage() {
     display->setCursor(centerX2, 24);
     display->print(line2);
     
-    display->display();
+    push();
 }
 
 void Display::showGoingToSleepMessage() {
@@ -373,7 +384,7 @@ void Display::showGoingToSleepMessage() {
     display->setCursor(centerX2, line2Y);
     display->print(line2);
     
-    display->display();
+    push();
 }
 
 void Display::showSleepCancelledMessage() {
@@ -419,7 +430,7 @@ void Display::showSleepCancelledMessage() {
     display->setCursor(centerX2, line2Y);
     display->print(line2);
     
-    display->display();
+    push();
 }
 
 void Display::showTaringMessage() {
@@ -466,7 +477,7 @@ void Display::showTaringMessage() {
     display->setCursor(centerX2, line2Y);
     display->print(line2);
     
-    display->display();
+    push();
 }
 
 void Display::showTaredMessage() {
@@ -512,7 +523,7 @@ void Display::showTaredMessage() {
     display->setCursor(centerX2, line2Y);
     display->print(line2);
     
-    display->display();
+    push();
 }
 
 void Display::showWiFiStatusMessage(bool isEnabled) {
@@ -563,7 +574,7 @@ void Display::showWiFiStatusMessage(bool isEnabled) {
     display->setCursor(centerX2, line2Y);
     display->print(line2);
     
-    display->display();
+    push();
 }
 
 void Display::clearMessageState() {
@@ -610,7 +621,7 @@ void Display::showIPAddresses() {
     display->setCursor(centerX2, line2Y);
     display->print(line2);
     
-    display->display();
+    push();
     delay(1000); // Show ready message for 1 second, then continue to normal display
 }
 
@@ -621,7 +632,7 @@ void Display::clear() {
     }
     
     display->clearDisplay();
-    display->display();
+    push();
 }
 
 void Display::setBrightness(uint8_t brightness) {
@@ -775,7 +786,7 @@ void Display::drawWeight(float weight) {
     // Draw battery status
     drawBatteryStatus();
     
-    display->display();
+    push();
 }
 
 /*
@@ -967,7 +978,53 @@ void Display::showWeightWithFlowAndTimer(float weight) {
     display->setCursor(flowLabelX, 16); // Far right position, below timer
     display->print("F");
     
+    push();
+}
+
+// Skip the 11 ms I2C transfer when the picture has not changed.
+void Display::push() {
+    const uint8_t* buf = display->getBuffer();
+    if (lastFrameValid && memcmp(buf, lastFrame, sizeof lastFrame) == 0) return;
+    memcpy(lastFrame, buf, sizeof lastFrame);
+    lastFrameValid = true;
     display->display();
+}
+
+static void twoLines(Adafruit_SSD1306* d, const String& a, const String& b) {
+    int16_t x1, y1;
+    uint16_t w1, w2, h;
+    d->clearDisplay();
+    d->setTextSize(2);
+    d->setTextColor(SSD1306_WHITE);
+    d->getTextBounds(a, 0, 0, &x1, &y1, &w1, &h);
+    d->getTextBounds(b, 0, 0, &x1, &y1, &w2, &h);
+    d->setCursor((128 - w1) / 2, 0);
+    d->print(a);
+    d->setCursor((128 - w2) / 2, 16);
+    d->print(b);
+}
+
+void Display::showDoseMessage(float grams) {
+    if (!displayConnected) return;
+    twoLines(display, "Dose", String(grams, 1) + "g");
+    push();
+    currentMessage = "Dose message";
+    messageStartTime = millis();
+    messageDuration = 1500;
+    showingMessage = true;
+}
+
+// Shown from the end of a shot until the cup is lifted, the scale is tared or the timer reset.
+void Display::showSummary() {
+    if (!displayConnected) return;
+    String top = String(brew->yield(), 1) + "g " + String((int)(brew->seconds() + 0.5f)) + "s";
+    String lines[3];
+    int n = 0;
+    if (!isnan(brew->ratio())) lines[n++] = "1:" + String(brew->ratio(), 2);
+    if (!isnan(brew->firstDropSeconds())) lines[n++] = "drop " + String(brew->firstDropSeconds(), 1) + "s";
+    if (!n || brew->averageFlow() > 0) lines[n++] = String(brew->averageFlow(), 1) + "g/s";
+    twoLines(display, top, lines[(millis() / 2500) % n]);
+    push();
 }
 
 float Display::getTimerSeconds() const {
@@ -1032,7 +1089,7 @@ void Display::showStatusPage() {
         display->print(WiFi.softAPIP().toString());
     }
     
-    display->display();
+    push();
 }
 
 void Display::toggleStatusPage() {

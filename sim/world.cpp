@@ -147,6 +147,8 @@ std::map<std::string, std::map<std::string, Preferences::Blob>>& Preferences::st
 bool sim_hx711_ready() { W.advance(2e-6); return W.ready; }
 long sim_hx711_take() { W.ready = false; W.taken++; return W.sample; }
 
+void sim_oled_invert(bool on) { W.inverted = on; }
+
 void sim_oled_frame(const uint8_t* buf) {
     memcpy(W.frame.data(), buf, 512);
     W.framePushes++;
