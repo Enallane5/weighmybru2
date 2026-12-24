@@ -5,9 +5,16 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <map>
+#include <fstream>
 #include <string>
 #include <stdexcept>
 #include <filesystem>
+#include <thread>
+#include <mutex>
+#include <chrono>
+#include <deque>
+#include <iostream>
+#include <sstream>
 
 void setup();
 void loop();
@@ -478,17 +485,155 @@ static std::map<std::string, Test> tests() {
     return T;
 }
 
+// ---- live mode: the firmware runs in real time and is driven from sim/live.py ----
+
+static void saveNvs(const std::string& path) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return;
+    for (auto& ns : Preferences::store())
+        for (auto& kv : ns.second) {
+            fprintf(f, "%s %s %zu ", ns.first.c_str(), kv.first.c_str(), kv.second.size());
+            for (uint8_t b : kv.second) fprintf(f, "%02x", b);
+            fputc('\n', f);
+        }
+    fclose(f);
+}
+
+static void loadNvs(const std::string& path) {
+    std::ifstream in(path);
+    std::string ns, key, hex;
+    size_t n;
+    while (in >> ns >> key >> n) {
+        hex.clear();
+        if (n) in >> hex;
+        Preferences::Blob b(n);
+        for (size_t i = 0; i < n; i++) b[i] = (uint8_t)std::stoi(hex.substr(i * 2, 2), nullptr, 16);
+        Preferences::store()[ns][key] = b;
+    }
+}
+
+static ShotProfile liveProfile(std::mt19937& rng, const std::string& kind) {
+    ShotProfile p = profile(rng, kind == "gusher");
+    if (kind == "choked") { p.fill = 10 + 3 * std::uniform_real_distribution<double>(0, 1)(rng); p.peak = 0.7; }
+    return p;
+}
+
+static int live(const std::string& nvs, bool smb) {
+    std::mutex m;
+    std::deque<std::string> cmds;
+    std::thread([&]() {
+        std::string line;
+        while (std::getline(std::cin, line)) { std::lock_guard<std::mutex> g(m); cmds.push_back(line); }
+        std::lock_guard<std::mutex> g(m);
+        cmds.push_back("quit");
+    }).detach();
+
+    if (!nvs.empty()) loadNvs(nvs);
+    if (smb) { pairSmb(); W.smbPresent = true; }
+    std::mt19937 rng(W.rng());
+    std::string puck = "normal";
+    double bumpUntil = -1, baseExtra = 0;
+    double downAt[16] = {};
+    unsigned long lastFrame = ~0ul;
+    double nextOut = 0;
+
+    auto out = [&](bool withFrame) {
+        std::ostringstream o;
+        o.setf(std::ios::fixed);
+        o.precision(3);
+        o << "{\"t\":" << W.t << ",\"truth\":" << W.truth() << ",\"cup\":" << W.cup << ",\"liquid\":" << W.liquid
+          << ",\"extra\":" << W.extra << ",\"shown\":" << fw_weight() << ",\"flow\":" << fw_flow()
+          << ",\"flow_true\":" << W.flow + W.pourRate << ",\"timer\":" << fw_timer()
+          << ",\"running\":" << (fw_timer_running() ? 1 : 0) << ",\"pump\":" << (W.pumpOn() ? 1 : 0)
+          << ",\"machine\":" << (W.machineSwitch ? 1 : 0) << ",\"relay\":" << (W.relay ? 1 : 0)
+          << ",\"smb\":" << (W.smbPresent ? 1 : 0) << ",\"cue\":" << (fw_cue() ? 1 : 0)
+          << ",\"pour\":" << W.pourRate << ",\"sps\":" << W.sps << ",\"puck\":\"" << puck << "\"";
+        auto num = [&](const char* k, double v) { o << ",\"" << k << "\":"; if (std::isnan(v)) o << "null"; else o << v; };
+        num("dose", fw_dose());
+        num("target", fw_target());
+        num("ratio", fw_ratio());
+        num("first_drop", fw_first_drop());
+        o << ",\"shots\":" << fw_shot_count();
+        if (withFrame) {
+            o << ",\"frame\":\"";
+            static const char* hx = "0123456789abcdef";
+            for (uint8_t b : W.frame) o << hx[b >> 4] << hx[b & 15];
+            o << "\"";
+        }
+        o << "}\n";
+        std::cout << o.str() << std::flush;
+    };
+
+    auto handle = [&](const std::string& line) {
+        std::istringstream in(line);
+        std::string c;
+        in >> c;
+        double v = 0;
+        in >> v;
+        if (c == "tap") W.padUntil[(int)v] = W.t + 0.15;
+        else if (c == "down") { downAt[(int)v & 15] = W.t; W.padUntil[(int)v & 15] = 1e18; }
+        else if (c == "up") W.padUntil[(int)v & 15] = std::max(W.t, downAt[(int)v & 15] + 0.12);
+        else if (c == "cup") { W.cup = v; W.liquid = 0; }
+        else if (c == "empty") W.liquid = 0;
+        else if (c == "extra") { baseExtra = v; if (bumpUntil < 0) W.extra = v; }
+        else if (c == "bump") { bumpUntil = W.t + 0.3; W.extra = baseExtra + 25; }
+        else if (c == "pour") W.pourRate = v;
+        else if (c == "machine") { if (v && !W.machineSwitch) W.shot = liveProfile(rng, puck); W.machineSwitch = v != 0; }
+        else if (c == "puck") { in.clear(); in.seekg(0); in >> c >> puck; }
+        else if (c == "drift") W.driftPerMin = v;
+        else if (c == "web_tare") fw_web_tare();
+        else if (c == "web_start") fw_web_start();
+        else if (c == "web_stop") fw_web_stop();
+        else if (c == "ble_start") fw_ble_start();
+        else if (c == "calibrate") fw_calibrate((float)v);
+        else if (c == "quit") return false;
+        return true;
+    };
+
+    try {
+        setup();
+        auto origin = std::chrono::steady_clock::now() - std::chrono::microseconds((long long)(W.t * 1e6));
+        for (;;) {
+            std::deque<std::string> batch;
+            { std::lock_guard<std::mutex> g(m); batch.swap(cmds); }
+            for (auto& line : batch) if (!handle(line)) { if (!nvs.empty()) saveNvs(nvs); return 0; }
+            if (bumpUntil > 0 && W.t >= bumpUntil) { W.extra = baseExtra; bumpUntil = -1; }
+            loop();
+            if (W.t >= nextOut) {
+                nextOut = W.t + 0.05;
+                bool fresh = W.framePushes != lastFrame;
+                lastFrame = W.framePushes;
+                out(fresh);
+            }
+            auto due = origin + std::chrono::microseconds((long long)(W.t * 1e6));
+            if (due > std::chrono::steady_clock::now()) std::this_thread::sleep_until(due);
+        }
+    } catch (std::exception& e) {
+        if (!nvs.empty()) saveNvs(nvs);
+        std::cout << "{\"asleep\":1,\"reason\":\"" << e.what() << "\"}\n" << std::flush;
+        return 3;
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { fprintf(stderr, "usage: wmbsim <test> [--sps n] [--seed n] [--trace f] [--frames d]\n"); return 2; }
     std::string name = argv[1];
     int sps = 10; unsigned seed = 1;
-    std::string trace;
+    std::string trace, nvs;
+    bool smb = false;
     for (int i = 2; i + 1 < argc; i += 2) {
         std::string k = argv[i], v = argv[i + 1];
         if (k == "--sps") sps = atoi(v.c_str());
         else if (k == "--seed") seed = (unsigned)atoi(v.c_str());
         else if (k == "--trace") trace = v;
         else if (k == "--frames") framesDir = v;
+        else if (k == "--nvs") nvs = v;
+        else if (k == "--smb") smb = v == "1";
+    }
+    if (name == "live") {
+        W.reset(seed);
+        W.sps = sps;
+        return live(nvs, smb);
     }
     auto T = tests();
     if (name == "list") { for (auto& t : T) printf("%s\n", t.first.c_str()); return 0; }

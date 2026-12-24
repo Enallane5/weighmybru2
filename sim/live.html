@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Virtual scale</title>
+<style>
+  :root { --bg: #121417; --card: #1b1e23; --line: #2b3038; --text: #e6e8eb; --dim: #8b929c; --accent: #8fd8ff; --on: #4caf50; --warn: #ef6c57; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; grid-template-columns: 1fr 1fr; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+  header { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  .chip { font-size: 12px; color: var(--dim); border: 1px solid var(--line); border-radius: 99px; padding: 2px 9px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
+  .wide { grid-column: 1 / -1; }
+  .oled { background: #000; border-radius: 6px; padding: 10px; border: 6px solid #23272e; position: relative; }
+  canvas.screen { width: 100%; image-rendering: pixelated; display: block; aspect-ratio: 4 / 1; }
+  .asleep { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; color: var(--dim); font-size: 14px; text-align: center; }
+  .pads { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .pad { height: 70px; border-radius: 35px; border: 1px solid var(--line); background: #252a31; color: var(--text); font-size: 15px; user-select: none; touch-action: none; cursor: pointer; }
+  .pad.held { background: var(--accent); color: #000; }
+  .pad small { display: block; color: var(--dim); font-size: 11px; }
+  .pad.held small { color: #123; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+  .row label { color: var(--dim); font-size: 13px; min-width: 70px; }
+  button.b { background: #252a31; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 14px; cursor: pointer; }
+  button.b:hover { border-color: #3a414b; }
+  button.b.sel { background: var(--accent); color: #000; border-color: var(--accent); }
+  button.big { font-size: 16px; padding: 12px 18px; }
+  button.big.sel { background: var(--on); border-color: var(--on); color: #fff; }
+  input[type=number] { width: 80px; background: #111; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td { padding: 4px 0; border-bottom: 1px solid var(--line); }
+  td:last-child { text-align: right; }
+  td.k { color: var(--dim); }
+  canvas.chart { width: 100%; height: 220px; display: block; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--dim); margin-top: 6px; }
+  .legend i { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 5px; }
+  .hint { color: var(--dim); font-size: 12px; margin: 6px 0 0; }
+  .off { color: var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Virtual scale</h1>
+    <span class="chip" id="clock">connecting</span>
+    <span class="chip" id="mode"></span>
+  </header>
+
+  <section>
+    <h2>Scale</h2>
+    <div class="oled">
+      <canvas class="screen" id="screen" width="128" height="32"></canvas>
+      <div class="asleep" id="asleep">Asleep. Tap the timer pad to wake it.</div>
+    </div>
+    <div class="pads">
+      <button class="pad" data-pin="4">Tare pad<small>tap: tare · hold ½ s: status · hold 5 s: WiFi</small></button>
+      <button class="pad" data-pin="3">Timer pad<small>tap: start / stop / reset · hold 1 s: sleep</small></button>
+    </div>
+    <p class="hint">Press and hold works like the real pads.</p>
+  </section>
+
+  <section>
+    <h2>On the platform</h2>
+    <div class="row"><label>Cup</label>
+      <button class="b" data-cup="0">Nothing</button>
+      <button class="b" data-cup="95">Espresso cup 95 g</button>
+      <button class="b" data-cup="300">Mug 300 g</button>
+      <button class="b" data-cup="40">Dosing cup 40 g</button>
+    </div>
+    <div class="row"><label>Extra</label>
+      <button class="b" id="beans">Beans 18 g</button>
+      <button class="b" id="bump">Bump</button>
+      <button class="b" id="empty">Empty the cup</button>
+    </div>
+    <div class="row"><label>Pour</label>
+      <button class="b" data-pour="0">None</button>
+      <button class="b" data-pour="0.08">Slow drips</button>
+      <button class="b" data-pour="2">Water 2 g/s</button>
+      <button class="b" data-pour="6">Water 6 g/s</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Espresso machine</h2>
+    <div class="row">
+      <button class="b big" id="machine">Brew switch off</button>
+    </div>
+    <div class="row"><label>Puck</label>
+      <button class="b" data-puck="normal">Normal</button>
+      <button class="b" data-puck="gusher">Gusher</button>
+      <button class="b" data-puck="choked">Choked</button>
+    </div>
+    <p class="hint">Each shot gets slightly different timing and flow. With a StopMyBru box present, the pump runs only while its relay is on.</p>
+  </section>
+
+  <section>
+    <h2>Phone and Bluetooth</h2>
+    <div class="row">
+      <button class="b" data-cmd="web_tare">Web tare</button>
+      <button class="b" data-cmd="web_start">Web start</button>
+      <button class="b" data-cmd="web_stop">Web stop</button>
+      <button class="b" data-cmd="ble_start">Bluetooth start</button>
+    </div>
+    <div class="row"><label>Calibrate</label>
+      <input type="number" id="calg" value="100" min="1"> g
+      <button class="b" id="calput">Put weight on</button>
+      <button class="b" id="cal">Calibrate</button>
+    </div>
+    <p class="hint">Calibrate the usual way: empty, web tare, put the weight on, then Calibrate.</p>
+  </section>
+
+  <section>
+    <h2>Readings</h2>
+    <table id="readings"></table>
+  </section>
+
+  <section>
+    <h2>Simulator</h2>
+    <div class="row"><label>HX711</label>
+      <button class="b" data-sps="10">10 readings/s</button>
+      <button class="b" data-sps="80">80 readings/s</button>
+    </div>
+    <div class="row"><label>StopMyBru</label>
+      <button class="b" data-smb="0">No box</button>
+      <button class="b" data-smb="1">Box paired</button>
+    </div>
+    <div class="row">
+      <button class="b" id="reboot">Restart scale</button>
+      <button class="b" id="forget">Restart and forget saved settings</button>
+    </div>
+    <p class="hint">Changing these restarts the firmware. Saved settings (calibration and the rest) are kept unless you choose to forget them.</p>
+  </section>
+
+  <section class="wide">
+    <h2>Last 60 seconds</h2>
+    <canvas class="chart" id="chart"></canvas>
+    <div class="legend">
+      <span><i style="background:#7d8590"></i>real liquid in cup (g)</span>
+      <span><i style="background:#8fd8ff"></i>scale shows (g)</span>
+      <span><i style="background:#a5d6a7"></i>real flow ×10 (g/s)</span>
+      <span><i style="background:#43a047"></i>scale flow ×10 (g/s)</span>
+      <span><i style="background:#ffb74d"></i>timer (s)</span>
+    </div>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => document.querySelectorAll(s);
+const send = (cmd) => fetch("/cmd", { method: "POST", body: cmd });
+const restart = (o) => fetch("/restart", { method: "POST", body: JSON.stringify(o) });
+
+let st = {}, settings = { sps: 10, smb: false }, beans = false, calOn = false;
+const hist = [];
+
+const screen = $("#screen").getContext("2d");
+const img = screen.createImageData(128, 32);
+function drawFrame(hex) {
+  for (let i = 0; i < 512; i++) {
+    const b = parseInt(hex.substr(i * 2, 2), 16), x = i % 128, page = i >> 7;
+    for (let bit = 0; bit < 8; bit++) {
+      const p = ((page * 8 + bit) * 128 + x) * 4, on = (b >> bit) & 1;
+      img.data[p] = on ? 143 : 0; img.data[p + 1] = on ? 216 : 0; img.data[p + 2] = on ? 255 : 0; img.data[p + 3] = 255;
+    }
+  }
+  screen.putImageData(img, 0, 0);
+}
+
+for (const pad of $$(".pad")) {
+  const pin = pad.dataset.pin;
+  const down = (e) => { e.preventDefault(); pad.setPointerCapture?.(e.pointerId); pad.classList.add("held"); send("down " + pin); };
+  const up = () => { if (!pad.classList.contains("held")) return; pad.classList.remove("held"); send("up " + pin); };
+  pad.addEventListener("pointerdown", down);
+  pad.addEventListener("pointerup", up);
+  pad.addEventListener("pointercancel", up);
+}
+for (const b of $$("[data-cup]")) b.onclick = () => { send("cup " + b.dataset.cup); };
+for (const b of $$("[data-pour]")) b.onclick = () => send("pour " + b.dataset.pour);
+for (const b of $$("[data-puck]")) b.onclick = () => send("puck " + b.dataset.puck);
+for (const b of $$("[data-cmd]")) b.onclick = () => send(b.dataset.cmd);
+for (const b of $$("[data-sps]")) b.onclick = () => restart({ sps: +b.dataset.sps });
+for (const b of $$("[data-smb]")) b.onclick = () => restart({ smb: b.dataset.smb === "1" });
+$("#beans").onclick = () => { beans = !beans; calOn = false; send("extra " + (beans ? 18 : 0)); };
+$("#calput").onclick = () => { calOn = !calOn; beans = false; send("extra " + (calOn ? +$("#calg").value : 0)); };
+$("#cal").onclick = () => send("calibrate " + +$("#calg").value);
+$("#bump").onclick = () => send("bump");
+$("#empty").onclick = () => send("empty");
+$("#machine").onclick = () => send("machine " + (st.machine ? 0 : 1));
+$("#reboot").onclick = () => restart({});
+$("#forget").onclick = () => { if (confirm("Forget calibration and all saved settings?")) restart({ forget: true }); };
+
+const f = (v, d = 1) => (v === null || v === undefined || Number.isNaN(v) ? "–" : (+v).toFixed(d));
+function render() {
+  $("#asleep").style.display = st.asleep ? "flex" : "none";
+  $("#clock").textContent = st.asleep ? "asleep" : "running · " + f(st.t, 0) + " s since boot";
+  $("#mode").textContent = settings.sps + " readings/s · " + (settings.smb ? "StopMyBru paired" : "no StopMyBru");
+  $("#machine").textContent = st.machine ? (st.pump ? "Brew switch on · pumping" : "Brew switch on · pump held off by relay") : "Brew switch off";
+  $("#machine").classList.toggle("sel", !!st.machine);
+  for (const b of $$("[data-cup]")) b.classList.toggle("sel", Math.abs(st.cup - b.dataset.cup) < 0.01);
+  for (const b of $$("[data-pour]")) b.classList.toggle("sel", Math.abs(st.pour - b.dataset.pour) < 0.001);
+  for (const b of $$("[data-puck]")) b.classList.toggle("sel", st.puck === b.dataset.puck);
+  for (const b of $$("[data-sps]")) b.classList.toggle("sel", settings.sps == b.dataset.sps);
+  for (const b of $$("[data-smb]")) b.classList.toggle("sel", settings.smb == (b.dataset.smb === "1"));
+  $("#beans").classList.toggle("sel", beans);
+  $("#calput").classList.toggle("sel", calOn);
+  if (st.asleep) return;
+  const rows = [
+    ["Scale shows", f(st.shown, 2) + " g"],
+    ["Total on the platform", f(st.truth, 1) + " g"],
+    ["Liquid in the cup", f(st.liquid, 1) + " g"],
+    ["Flow: scale / real", f(st.flow, 2) + " / " + f(st.flow_true, 2) + " g/s"],
+    ["Timer", f(st.timer, 1) + " s" + (st.running ? " running" : "")],
+    ["Time to first drop", st.first_drop == null ? "–" : f(st.first_drop, 1) + " s"],
+    ["Dose · target · ratio", f(st.dose) + " g · " + f(st.target) + " g · " + (st.ratio == null ? "–" : "1:" + f(st.ratio, 2))],
+    ["Stop cue", st.cue ? "STOP" : "–"],
+    ["Shots saved", st.shots ?? "–"],
+    ["Pump · relay", (st.pump ? "on" : "off") + " · " + (settings.smb ? (st.relay ? "on" : "off") : "no box")],
+  ];
+  $("#readings").innerHTML = rows.map(([k, v]) => `<tr><td class="k">${k}</td><td>${v}</td></tr>`).join("");
+}
+
+const chart = $("#chart"), cx = chart.getContext("2d");
+function drawChart() {
+  const w = chart.clientWidth, h = chart.clientHeight, dpr = devicePixelRatio || 1;
+  if (chart.width !== w * dpr) { chart.width = w * dpr; chart.height = h * dpr; }
+  cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cx.clearRect(0, 0, w, h);
+  if (!hist.length) return;
+  const t1 = hist[hist.length - 1].t, t0 = t1 - 60;
+  const ymax = Math.max(50, ...hist.map((p) => Math.max(p.shown, p.liquid, p.timer, p.flow_true * 10))) * 1.05;
+  const X = (t) => ((t - t0) / 60) * (w - 30) + 30, Y = (v) => h - 18 - (v / ymax) * (h - 26);
+  cx.strokeStyle = "#2b3038"; cx.fillStyle = "#8b929c"; cx.font = "11px system-ui"; cx.lineWidth = 1;
+  for (let v = 0; v < ymax; v += ymax > 120 ? 50 : 10) { cx.beginPath(); cx.moveTo(30, Y(v)); cx.lineTo(w, Y(v)); cx.stroke(); cx.fillText(v, 2, Y(v) + 4); }
+  const line = (key, color, k = 1, width = 1.5) => {
+    cx.strokeStyle = color; cx.lineWidth = width; cx.beginPath();
+    hist.forEach((p, i) => { const y = Y(Math.max(0, p[key] * k)); i ? cx.lineTo(X(p.t), y) : cx.moveTo(X(p.t), y); });
+    cx.stroke();
+  };
+  line("liquid", "#7d8590", 1, 3); line("flow_true", "#a5d6a7", 10, 3);
+  line("shown", "#8fd8ff"); line("flow", "#43a047", 10); line("timer", "#ffb74d");
+}
+
+function connect() {
+  const es = new EventSource("/events");
+  es.onmessage = (e) => {
+    const s = JSON.parse(e.data);
+    if (s.settings) settings = s.settings;
+    if (s.frame) drawFrame(s.frame);
+    st = s;
+    if (!s.asleep && s.t !== undefined) {
+      if (hist.length && s.t < hist[hist.length - 1].t) hist.length = 0;
+      hist.push({ t: s.t, shown: s.shown, liquid: s.liquid, flow: s.flow, flow_true: s.flow_true, timer: s.timer });
+      while (hist.length && hist[0].t < s.t - 60) hist.shift();
+    }
+  };
+  es.onerror = () => { $("#clock").textContent = "reconnecting"; };
+}
+setInterval(() => { render(); drawChart(); }, 100);
+connect();
+</script>
+</body>
+</html>
