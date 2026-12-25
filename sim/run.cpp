@@ -594,6 +594,30 @@ static std::map<std::string, Test> tests() {
         r.check(countRx(0x11) > offs && !W.relay, "went to sleep with the pump relay on");
     };
 
+    T["target_bar"] = [](Result& r) {
+        auto barLen = []() { int n = 0; for (int x = 0; x < 128; x++) n += (W.frame[384 + x] & 0x80) != 0; return n; };
+        boot();
+        cupAndTare();
+        r.m["bar_idle"] = barLen();
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        runUntil([]() { return W.liquid > 18; }, 40);
+        run(0.5);
+        r.m["shown"] = fw_weight();
+        r.m["bar_mid"] = barLen();
+        double want = 128 * fw_weight() / 36.0;
+        W.machineSwitch = false;
+        run(6);
+        if (fw_timer_running()) { tap(PAD_TIMER); run(1); }
+        tap(PAD_TIMER);
+        run(1);
+        r.m["bar_reset"] = barLen();
+        r.check(r.m["bar_idle"] == 0, "target bar shown before the shot");
+        r.check(std::fabs(r.m["bar_mid"] - want) <= 4, "target bar doesn't match the weight");
+        r.check(r.m["bar_reset"] == 0, "target bar left on after the timer was reset");
+    };
+
     T["oled_sleep"] = [](Result& r) {
         boot();
         hold(PAD_TIMER, 1.3);

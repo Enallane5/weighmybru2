@@ -817,6 +817,7 @@ void Display::showWeightWithFlowAndTimer(float weight) {
     uint16_t w, h;
     
     display->clearDisplay();
+    float rawWeight = weight;
 
     if (scalePtr && scalePtr->overloaded()) {
         display->setTextSize(2);
@@ -1007,7 +1008,12 @@ void Display::showWeightWithFlowAndTimer(float weight) {
     display->setTextSize(1);
     display->setCursor(flowLabelX, 16); // Far right position, below timer
     display->print("F");
-    
+
+    // Bottom row fills toward the target weight while a shot is on the timer.
+    if (brew && brew->target() > 0 && (brew->running() || currentTime > 0)) {
+        int len = constrain((int)(SCREEN_WIDTH * rawWeight / brew->target()), 0, SCREEN_WIDTH);
+        display->drawFastHLine(0, SCREEN_HEIGHT - 1, len, SSD1306_WHITE);
+    }
     push();
 }
 
