@@ -21,14 +21,15 @@ void setupWiFiForced(); // Force WiFi setup regardless of saved state (for power
 void setupmDNS(); // Setup mDNS for weighmybru.local hostname
 void printWiFiStatus(); // Print detailed WiFi status for debugging
 void maintainWiFi(); // Periodic WiFi maintenance to ensure AP stability
-bool attemptSTAConnection(const char* ssid, const char* password); // Attempt STA connection and switch from AP mode
+void requestSTAConnection(const char* ssid, const char* password); // Join a network from the main loop
+String wifiJoinStatus(); // JSON fields describing the last join request
 void switchToAPMode(); // Switch back to AP mode if STA connection fails
 void applySuperMiniAntennaFix(); // Apply maximum power settings for problematic SuperMini boards
 void applyAPModePowerOptimization(); // Apply power optimizations specifically for AP mode to reduce battery consumption
 int getWiFiSignalStrength(); // Get current WiFi signal strength in dBm
 String getWiFiSignalQuality(); // Get WiFi signal quality description
 String getWiFiConnectionInfo(); // Get detailed WiFi connection information
-String scanWiFiNetworks(); // Scan for available WiFi networks and return JSON
+String scanWiFiNetworks(); // Networks as JSON, or "" while a background scan runs
 
 // WiFi Power Management
 bool isWiFiEnabled(); // Check if WiFi is currently enabled

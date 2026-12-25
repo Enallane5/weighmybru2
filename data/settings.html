@@ -165,8 +165,26 @@ function loadWifi() {
   get('/api/hotspot').then(h => $('hotspotState').textContent = h.password_set ? 'The hotspot has a password.' : 'The hotspot is open. Anyone nearby can join it and change settings.');
 }
 $('wifi').ontoggle = () => $('wifi').open && loadWifi();
-$('scan').onclick = () => { toast('Scanning'); get('/api/wifi-scan').then(r => { const list = r.networks || r; $('networks').innerHTML = list.map(n => `<option value="${n.ssid.replace(/"/g, '&quot;')}">${n.rssi} dBm</option>`).join(''); toast(list.length + ' networks found'); }, fail); };
-submit('wifiForm', f => { toast('Connecting'); api('/api/wifi-creds', values(f)).then(t => { try { toast(JSON.parse(t).message); } catch (_) { toast(t); } loadWifi(); }, fail); });
+// Scanning and joining run in the background on the scale; ask until they finish.
+function poll(path, done, every = 700, tries = 30) {
+  get(path).then(r => done(r) || (--tries > 0 ? setTimeout(() => poll(path, done, every, tries), every) : toast('No answer, try again')), fail);
+}
+$('scan').onclick = () => { toast('Scanning'); poll('/api/wifi-scan', r => { if (r.scanning) return false; $('networks').innerHTML = r.networks.map(n => `<option value="${n.ssid.replace(/"/g, '&quot;')}">${n.rssi} dBm</option>`).join(''); toast(r.networks.length + ' networks found'); return true; }); };
+submit('wifiForm', f => {
+  toast('Connecting');
+  $('wifiStatus').textContent = 'connecting to ' + f.ssid.value;
+  api('/api/wifi-creds', values(f)).then(() => setTimeout(() => poll('/api/wifi-status', w => {
+    if (w.join === 'connecting') return false;
+    if (w.join === 'connected') {
+      $('wifiStatus').textContent = 'connected to ' + w.ssid + ' at ' + w.ip;
+      toast('Connected. On your home WiFi, open http://weighmybru.local or http://' + w.ip);
+    } else {
+      toast('Could not connect: ' + (w.error || 'unknown error'));
+      loadWifi();
+    }
+    return true;
+  }, 1000), 1500), fail);
+});
 $('forget').onclick = () => confirm('Forget the saved network?') && api('/api/wifi-creds', null, 'DELETE').then(t => { toast(t); loadWifi(); }, fail);
 submit('hotspotForm', f => api('/api/hotspot', values(f)).then(t => { toast(t + '. It applies the next time the hotspot starts.'); loadWifi(); }, fail));
 $('wifiOff').onclick = () => confirm('Turn WiFi off? This page will stop working until you hold the tare pad for 5 seconds.') && api('/api/wifi-enable', {enabled: 'false'}).then(done(), fail);

@@ -486,12 +486,82 @@ void printWiFiStatus() {
     Serial.println("==================");
 }
 
+static const unsigned long STA_FALLBACK_MS = 30000;
+static unsigned long staLostAt = 0;
+
+// Joining a network from the web page runs here, a step per loop, so neither the
+// web server (watched by a 5 s watchdog) nor the scale waits on the router.
+enum JoinState : uint8_t { JOIN_IDLE, JOIN_START, JOIN_CONNECTING, JOIN_JOINED, JOIN_FAILED };
+static volatile uint8_t joinState = JOIN_IDLE;
+static char joinSsid[33], joinPass[65];
+static unsigned long joinSince = 0;
+static const char* joinError = "";
+
+void requestSTAConnection(const char* ssid, const char* password) {
+    if (joinState == JOIN_START || joinState == JOIN_CONNECTING) return;
+    strlcpy(joinSsid, ssid, sizeof joinSsid);
+    strlcpy(joinPass, password, sizeof joinPass);
+    joinState = JOIN_START;
+}
+
+String wifiJoinStatus() {
+    static const char* names[] = {"idle", "connecting", "connecting", "connected", "failed"};
+    String s = String("\"join\":\"") + names[joinState] + "\"";
+    if (joinState == JOIN_JOINED) s += ",\"ip\":\"" + WiFi.localIP().toString() + "\"";
+    if (joinState == JOIN_FAILED) s += String(",\"error\":\"") + joinError + "\"";
+    return s;
+}
+
+static void joinLoop() {
+    unsigned long now = millis();
+    switch (joinState) {
+    case JOIN_START:
+        // Keep the hotspot up while trying, so the phone that asked can see how it went.
+        WiFi.mode(WiFi.getMode() & WIFI_AP ? WIFI_AP_STA : WIFI_STA);
+        if (ENABLE_SUPERMINI_ANTENNA_FIX) applySuperMiniAntennaFix();
+        WiFi.begin(joinSsid, joinPass);
+        joinSince = now;
+        staLostAt = 0;
+        joinState = JOIN_CONNECTING;
+        break;
+    case JOIN_CONNECTING: {
+        wl_status_t st = WiFi.status();
+        if (st == WL_CONNECTED) {
+            Serial.println("STA CONNECTION SUCCESSFUL: " + WiFi.localIP().toString());
+            setupmDNS();
+            joinSince = now;
+            joinState = JOIN_JOINED;
+        } else if (st == WL_NO_SSID_AVAIL || st == WL_CONNECT_FAILED || now - joinSince > 15000) {
+            joinError = st == WL_NO_SSID_AVAIL ? "network not found" : st == WL_CONNECT_FAILED ? "wrong password" : "timed out";
+            Serial.printf("STA connection failed: %s\n", joinError);
+            WiFi.disconnect();
+            if (WiFi.getMode() & WIFI_AP) WiFi.mode(WIFI_AP);
+            else switchToAPMode();
+            joinState = JOIN_FAILED;
+        }
+        break;
+    }
+    case JOIN_JOINED:
+        // Give the phone time to read the new address, then drop the hotspot to save power.
+        if (WiFi.getMode() == WIFI_AP_STA && now - joinSince > 15000) {
+            WiFi.mode(WIFI_STA);
+            if (ENABLE_SUPERMINI_ANTENNA_FIX) applySuperMiniAntennaFix();
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 void maintainWiFi() {
     // Skip maintenance if WiFi is disabled
     if (!isWiFiEnabled()) {
         return;
     }
-    
+
+    joinLoop();
+    if (joinState == JOIN_START || joinState == JOIN_CONNECTING) return;
+
     static unsigned long lastMaintenance = 0;
     const unsigned long maintenanceInterval = 15000; // Every 15 seconds for more responsive switching
     
@@ -502,39 +572,19 @@ void maintainWiFi() {
         wifi_mode_t currentMode = WiFi.getMode();
         
         if (currentMode == WIFI_STA) {
-            // We're in STA mode - check if connection is still healthy
+            // The WiFi driver reconnects by itself; waiting here would stall the scale mid-shot.
             if (WiFi.status() != WL_CONNECTED) {
-                Serial.println("WARNING: STA connection lost! Attempting immediate reconnection...");
-                
-                // Try to reconnect to saved credentials
-                char ssid[33] = {0};
-                char password[65] = {0};
-                loadWiFiCredentials(ssid, password, sizeof(ssid));
-                
-                if (strlen(ssid) > 0) {
-                    Serial.println("Attempting to reconnect to: " + String(ssid));
-                    WiFi.begin(ssid, password);
-                    
-                    // Wait briefly for reconnection - reduced timeout for faster fallback
-                    int attempts = 0;
-                    while (WiFi.status() != WL_CONNECTED && attempts < 6) { // 3 second timeout
-                        delay(500);
-                        Serial.print(".");
-                        attempts++;
-                    }
-                    
-                    if (WiFi.status() == WL_CONNECTED) {
-                        Serial.println("\nSTA reconnection successful");
-                        Serial.println("IP: " + WiFi.localIP().toString());
-                    } else {
-                        Serial.println("\nSTA reconnection failed - switching to AP mode immediately");
-                        switchToAPMode();
-                    }
-                } else {
-                    Serial.println("No stored credentials - switching to AP mode");
+                if (!staLostAt) {
+                    staLostAt = millis() | 1;
+                    Serial.println("WARNING: STA connection lost, reconnecting in the background");
+                    WiFi.reconnect();
+                } else if (millis() - staLostAt >= STA_FALLBACK_MS) {
+                    staLostAt = 0;
+                    Serial.println("STA still down - switching to AP mode");
                     switchToAPMode();
                 }
             } else {
+                staLostAt = 0;
                 Serial.println("STA mode healthy - connection maintained");
                 Serial.println("Connected to: " + WiFi.SSID() + " | IP: " + WiFi.localIP().toString() + " | RSSI: " + String(WiFi.RSSI()) + "dBm");
             }
@@ -558,66 +608,6 @@ void maintainWiFi() {
         
         // Print status for debugging
         Serial.println("WiFi maintenance check completed");
-    }
-}
-
-// Function to attempt STA connection with new credentials and switch from AP mode
-bool attemptSTAConnection(const char* ssid, const char* password) {
-    Serial.println("=== ATTEMPTING STA CONNECTION ===");
-    Serial.println("SSID: " + String(ssid));
-    Serial.println("Switching from AP mode to STA mode...");
-    
-    // Disconnect from AP mode but keep WiFi on
-    WiFi.mode(WIFI_STA);
-    delay(1000); // Allow mode switch to stabilize
-    
-    // ANTENNA FIX: Reapply power settings after mode switch for SuperMini boards
-    if (ENABLE_SUPERMINI_ANTENNA_FIX) {
-        Serial.println("Reapplying SuperMini antenna fix after mode switch...");
-        applySuperMiniAntennaFix();
-    }
-    
-    // Attempt connection with new credentials
-    startAttemptTime = millis();
-    WiFi.begin(ssid, password);
-    
-    // Wait for connection with reasonable timeout
-    int connectionAttempts = 0;
-    const int maxAttempts = 30; // 15 seconds total - more generous for initial connection
-    
-    Serial.print("Connecting");
-    while (WiFi.status() != WL_CONNECTED && connectionAttempts < maxAttempts) {
-        delay(500);
-        Serial.print(".");
-        connectionAttempts++;
-        
-        // Check for immediate connection failures
-        if (WiFi.status() == WL_NO_SSID_AVAIL) {
-            Serial.println("\nSSID not found");
-            return false;
-        }
-        if (WiFi.status() == WL_CONNECT_FAILED) {
-            Serial.println("\nConnection failed - likely wrong password");
-            return false;
-        }
-    }
-    
-    if (WiFi.status() == WL_CONNECTED) {
-        Serial.println("\nSTA CONNECTION SUCCESSFUL!");
-        Serial.println("Connected to: " + String(ssid));
-        Serial.println("IP Address: " + WiFi.localIP().toString());
-        Serial.println("Gateway: " + WiFi.gatewayIP().toString());
-        Serial.println("RSSI: " + String(WiFi.RSSI()) + " dBm");
-        Serial.println("AP mode disabled - power consumption optimized");
-        
-        // Setup mDNS for the new STA connection
-        setupmDNS();
-        
-        return true;
-    } else {
-        Serial.println("\nSTA connection failed or timed out");
-        Serial.println("Status code: " + String(WiFi.status()));
-        return false;
     }
 }
 
@@ -817,37 +807,31 @@ String getWiFiConnectionInfo() {
     return info;
 }
 
-// Scan for available WiFi networks and return JSON
+// Scan in the background: an empty result means the scan is still running.
 String scanWiFiNetworks() {
-    Serial.println("Scanning for WiFi networks...");
-    
-    // Perform WiFi scan
-    int networksFound = WiFi.scanNetworks();
-    
-    String json = "{\"networks\":[";
-    
-    if (networksFound > 0) {
-        for (int i = 0; i < networksFound; i++) {
-            if (i > 0) json += ",";
-            
-            json += "{";
-            json += "\"ssid\":\"" + WiFi.SSID(i) + "\",";
-            json += "\"rssi\":" + String(WiFi.RSSI(i)) + ",";
-            json += "\"encryption\":" + String(WiFi.encryptionType(i)) + ",";
-            json += "\"channel\":" + String(WiFi.channel(i));
-            json += "}";
-        }
-        
-        Serial.println("Found " + String(networksFound) + " networks");
-    } else {
-        Serial.println("No networks found");
+    static unsigned long startedAt = 0;
+    int n = WiFi.scanComplete();
+    if (n == WIFI_SCAN_RUNNING) return "";
+    if (n >= 0 && millis() - startedAt > 30000) {
+        WiFi.scanDelete();  // left over from a scan nobody collected
+        n = WIFI_SCAN_FAILED;
     }
-    
-    json += "],\"count\":" + String(networksFound) + "}";
-    
-    // Clean up scan results
+    if (n < 0) {
+        startedAt = millis();
+        WiFi.scanNetworks(true);
+        return "";
+    }
+    String json = "{\"networks\":[";
+    for (int i = 0; i < n; i++) {
+        if (i) json += ",";
+        String ssid = WiFi.SSID(i);
+        ssid.replace("\\", "\\\\");
+        ssid.replace("\"", "\\\"");
+        json += "{\"ssid\":\"" + ssid + "\",\"rssi\":" + String(WiFi.RSSI(i)) +
+                ",\"encryption\":" + String(WiFi.encryptionType(i)) + ",\"channel\":" + String(WiFi.channel(i)) + "}";
+    }
+    json += "],\"count\":" + String(n) + "}";
     WiFi.scanDelete();
-    
     return json;
 }
 
@@ -1005,20 +989,14 @@ void enableWiFi() {
         
         delay(100); // Allow subsystem to initialize
         
-        // Try to restore to STA mode first if we have credentials
-        if (loadWiFiCredentialsFromEEPROM() && !cachedSSID.isEmpty()) {
-            Serial.println("Attempting to reconnect to saved network...");
-            if (attemptSTAConnection(cachedSSID.c_str(), cachedPassword.c_str())) {
-                Serial.println("WiFi reconnected to STA mode");
-                startWebServer(); // Start web server when WiFi is enabled
-                return;
-            }
-        }
-        
-        // Fall back to AP mode if STA connection fails
+        // Hotspot first, then join the saved network in the background; the hotspot goes once that works.
         Serial.println("Starting WiFi in AP mode...");
         switchToAPMode();
         startWebServer(); // Start web server when WiFi is enabled
+        if (loadWiFiCredentialsFromEEPROM() && !cachedSSID.isEmpty()) {
+            Serial.println("Reconnecting to saved network in the background...");
+            requestSTAConnection(cachedSSID.c_str(), cachedPassword.c_str());
+        }
     }
     
     Serial.println("WiFi enabled");

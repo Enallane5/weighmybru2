@@ -447,18 +447,8 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
       // Save credentials first
       saveWiFiCredentials(ssid.c_str(), password.c_str());
       
-      // Attempt immediate STA connection to avoid needing a reboot
-      bool connected = attemptSTAConnection(ssid.c_str(), password.c_str());
-      
-      if (connected) {
-        request->send(200, "application/json", 
-          "{\"status\":\"success\",\"message\":\"Connected successfully! AP mode disabled for power savings.\",\"ip\":\"" + WiFi.localIP().toString() + "\"}");
-      } else {
-        // Connection failed - switch back to AP mode
-        switchToAPMode();
-        request->send(200, "application/json", 
-          "{\"status\":\"failed\",\"message\":\"Connection failed. Check credentials and try again. AP mode restored.\"}");
-      }
+      requestSTAConnection(ssid.c_str(), password.c_str());
+      request->send(202, "application/json", "{\"status\":\"connecting\"}");
     } else {
       request->send(400, "text/plain", "Missing SSID or password");
     }
@@ -488,6 +478,7 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     if (WiFi.status() == WL_CONNECTED) {
       json += ",\"ssid\":\"" + WiFi.SSID() + "\"";
     }
+    json += "," + wifiJoinStatus();
     json += "}";
     request->send(200, "application/json", json);
   });
@@ -528,7 +519,8 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   // WiFi Network Scanning
   server.on("/api/wifi-scan", HTTP_GET, [](AsyncWebServerRequest *request) {
     String scanResult = scanWiFiNetworks();
-    request->send(200, "application/json", scanResult);
+    if (scanResult.isEmpty()) request->send(202, "application/json", "{\"scanning\":true}");
+    else request->send(200, "application/json", scanResult);
   });
 
   // Device information endpoint
