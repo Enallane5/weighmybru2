@@ -138,6 +138,8 @@ uint32_t getCpuFrequencyMhz() { return 80; }
 long random(long m) { return m ? (long)(W.rng() % (unsigned long)m) : 0; }
 long random(long a, long b) { return a + random(b - a); }
 void EspClass::restart() { throw std::runtime_error("restart"); }
+#include <Update.h>
+UpdateClass Update;
 void esp_deep_sleep_start() { W.asleep = true; throw std::runtime_error("deep sleep"); }
 
 std::map<std::string, std::map<std::string, Preferences::Blob>>& Preferences::store() {

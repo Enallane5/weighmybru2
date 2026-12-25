@@ -31,6 +31,7 @@ private:
 class FS {
 public:
     bool begin(bool = false) { return true; }
+    void end() {}
     File open(const char* path, const char* mode = FILE_READ, bool create = false);
     File open(const String& p, const char* m = FILE_READ) { return open(p.c_str(), m); }
     bool exists(const char* path);

@@ -78,6 +78,7 @@ public:
 };
 
 typedef std::function<void(AsyncWebServerRequest*)> ArRequestHandlerFunction;
+typedef std::function<void(AsyncWebServerRequest*, const String&, size_t, uint8_t*, size_t, bool)> ArUploadHandlerFunction;
 
 class AsyncWebHandler {
 public:
@@ -119,13 +120,15 @@ public:
         String uri;
         int method;
         ArRequestHandlerFunction fn;
+        ArUploadHandlerFunction upload;
     };
     std::vector<Route> routes;
     ArRequestHandlerFunction notFound;
     std::vector<AsyncEventSource*> sources;
     AsyncStaticWebHandler statics;
 
-    void on(const char* uri, int method, ArRequestHandlerFunction fn) { routes.push_back({uri, method, fn}); }
+    void on(const char* uri, int method, ArRequestHandlerFunction fn) { routes.push_back({uri, method, fn, nullptr}); }
+    void on(const char* uri, int method, ArRequestHandlerFunction fn, ArUploadHandlerFunction up) { routes.push_back({uri, method, fn, up}); }
     AsyncStaticWebHandler& serveStatic(const char*, fs::FS&, const char*, const char* = nullptr) { return statics; }
     void onNotFound(ArRequestHandlerFunction fn) { notFound = fn; }
     void addHandler(AsyncEventSource* s) { sources.push_back(s); }
@@ -138,3 +141,6 @@ public:
 bool sim_http(const std::string& method, const std::string& path, const std::string& query, const std::string& body,
               AsyncWebServerResponse& out);
 void sim_events_clients(size_t n);
+// A file posted to path, delivered to the upload handler in TCP-sized pieces.
+bool sim_http_upload(const std::string& path, const std::string& query, const std::vector<uint8_t>& file,
+                     AsyncWebServerResponse& out);

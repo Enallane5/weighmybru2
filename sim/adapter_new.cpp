@@ -44,6 +44,13 @@ bool fw_overload() { return scale.overloaded(); }
 
 #include <ESPAsyncWebServer.h>
 bool sim_http(const std::string&, const std::string&, const std::string&, const std::string&, AsyncWebServerResponse&);
+int fw_upload(const char* query, const std::vector<uint8_t>& file, std::string& reply) {
+    AsyncWebServerResponse r;
+    if (!sim_http_upload("/api/update", query, file, r)) return -1;
+    reply = r.body.c_str();
+    return r.code;
+}
+
 bool fw_web(const char* method, const char* path, const char* body, int& code, std::string& reply) {
     AsyncWebServerResponse r;
     std::string url = path, query;

@@ -5,6 +5,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <Update.h>
 #include "WiFiManager.h"
 #include <map>
 #include <fstream>
@@ -480,6 +481,42 @@ static std::map<std::string, Test> tests() {
         r.check(r.m["contrast_idle"] < r.m["contrast_at_start"], "not dimmed when idle");
         r.check(r.m["contrast_cup_down"] == r.m["contrast_at_start"], "not bright again when used");
         r.check(lowest == r.m["contrast_at_start"], "dimmed during a shot");
+    };
+
+    T["wifi_update"] = [](Result& r) {
+        boot();
+        std::string reply;
+        std::vector<uint8_t> firmware(1100000), image(917504, 0xFF), junk(50000, 0x42);
+        for (size_t i = 0; i < firmware.size(); i++) firmware[i] = (uint8_t)(i * 31);
+        firmware[0] = 0xE9;
+        memcpy(image.data() + 8, "littlefs", 8);
+
+        r.m["junk_refused"] = fw_upload("", junk, reply) == 400 && Update.data.empty();
+        if (r.m["junk_refused"] < 0) { r.check(false, "no update route"); return; }
+        r.m["firmware_as_fs_refused"] = fw_upload("fs=1", firmware, reply) == 400 && Update.data.empty();
+
+        cupAndTare();
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        for (int i = 0; i < 40 && !fw_timer_running(); i++) run(0.5);
+        r.m["refused_during_shot"] = fw_upload("", firmware, reply) == 400 && reply == "Not during a shot";
+        W.machineSwitch = false;
+        run(25);
+        W.cup = 0; W.liquid = 0;
+        run(3);
+
+        int code = fw_upload("", firmware, reply);
+        r.m["firmware_written"] = code == 200 && Update.target == U_FLASH && Update.data == firmware;
+        bool restarted = false;
+        try { run(2); } catch (const std::runtime_error&) { restarted = true; }
+        r.m["restarted"] = restarted;
+        boot();
+        code = fw_upload("fs=1", image, reply);
+        r.m["image_written"] = code == 200 && Update.target == U_SPIFFS && Update.data == image;
+        r.check(r.m["junk_refused"] == 1 && r.m["firmware_as_fs_refused"] == 1, "wrong file accepted");
+        r.check(r.m["refused_during_shot"] == 1, "update allowed during a shot");
+        r.check(r.m["firmware_written"] == 1 && r.m["restarted"] == 1, "firmware update failed");
+        r.check(r.m["image_written"] == 1, "filesystem update failed");
     };
 
     T["calibrate"] = [](Result& r) {

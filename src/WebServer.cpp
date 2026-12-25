@@ -1,3 +1,4 @@
+#include <Update.h>
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
 #include "WebServer.h"
@@ -123,9 +124,18 @@ static void sendStatus(AsyncEventSourceClient* client) {
 
 // Live readings for open pages: 10 per second, plus battery and links every few seconds.
 // A page that falls behind is skipped rather than queued.
+// Restarts are left to the main loop so the reply gets out first.
+static uint32_t restartAt = 0;
+static String updateError;
+static bool updateStarted = false;
+
 void webLoop() {
   static uint32_t lastLive = 0, lastStatus = 0;
   uint32_t now = millis();
+  if (restartAt && (int32_t)(now - restartAt) >= 0) {
+    restartAt = 0;
+    ESP.restart();
+  }
   if (!liveBrew || !events.count() || now - lastLive < 100) return;
   lastLive = now;
   if (events.avgPacketsWaiting() > 4) return;
@@ -692,10 +702,7 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
       clearPrefs.end();
       
       request->send(200, "text/plain", "NVS storage reset. Device will restart in 3 seconds.");
-      
-      // Restart the ESP32 after a short delay
-      delay(3000);
-      ESP.restart();
+      restartAt = millis() + 3000;
     } else {
       request->send(400, "text/plain", "Missing confirmation parameter. Use 'confirm=yes' to reset NVS.");
     }
@@ -879,6 +886,38 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     response->addHeader("Content-Disposition", "attachment; filename=shot-" + String(id) + ".csv");
     request->send(response);
   });
+
+  // New firmware, or with ?fs=1 a new filesystem image, uploaded from the settings page.
+  server.on("/api/update", HTTP_POST,
+    [](AsyncWebServerRequest *request) {
+      bool ok = updateStarted && updateError.isEmpty() && Update.isFinished();
+      request->send(ok ? 200 : 400, "text/plain", ok ? "Updated, restarting" : updateError.isEmpty() ? "No file" : updateError);
+      updateStarted = false;
+      if (ok) restartAt = millis() + 1000;
+    },
+    [&brew](AsyncWebServerRequest *request, const String&, size_t index, uint8_t *data, size_t len, bool final) {
+      if (!index) {
+        bool fs = request->hasParam("fs");
+        updateStarted = true;
+        updateError = "";
+        if (brew.running()) updateError = "Not during a shot";
+        else if (fs && (len < 16 || memcmp(data + 8, "littlefs", 8) != 0)) updateError = "Not a filesystem image";
+        else if (!fs && data[0] != 0xE9) updateError = "Not a firmware file";
+        if (!updateError.isEmpty()) return;
+        if (fs) LittleFS.end();
+        if (!Update.begin(UPDATE_SIZE_UNKNOWN, fs ? U_SPIFFS : U_FLASH)) {
+          updateError = Update.errorString();
+          return;
+        }
+      }
+      if (!updateError.isEmpty()) return;
+      if (Update.write(data, len) != len) {
+        updateError = Update.errorString();
+        Update.abort();
+        return;
+      }
+      if (final && !Update.end(true)) updateError = Update.errorString();
+    });
 
   server.on("/api/shot/note", HTTP_POST, [&shots](AsyncWebServerRequest *request) {
     if (!request->hasParam("id", true) || !request->hasParam("note", true)) {

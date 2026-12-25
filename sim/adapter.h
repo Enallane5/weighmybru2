@@ -26,7 +26,10 @@ void fw_pair_smb();
 float fw_shown_weight();
 int fw_shown_decimals();
 bool fw_overload();
-bool fw_screen_matches();   // the OLED holds exactly what the firmware drew
+bool fw_screen_matches();
+#include <vector>
+// Posts a file to the update route; reply code, or -1 where the firmware has no such route.
+int fw_upload(const char* query, const std::vector<uint8_t>& file, std::string& reply);   // the OLED holds exactly what the firmware drew
 #include <string>
 // A request through the firmware's web handlers; false when the build has none.
 bool fw_web(const char* method, const char* path, const char* body, int& code, std::string& reply);

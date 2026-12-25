@@ -112,7 +112,12 @@
 <details id="device">
   <summary>Device</summary>
   <div class="kv" id="info"></div>
-  <p class="muted">There are no over-the-air updates. Flash new firmware over USB.</p>
+  <form id="updateForm">
+    <label>Update from a file: firmware.bin, or littlefs.bin for the web pages <input type="file" name="file" accept=".bin" required></label>
+    <progress id="updateProgress" max="1" value="0" hidden></progress>
+    <div class="row"><button class="primary">Upload</button></div>
+  </form>
+  <p class="muted">Not during a shot. The scale restarts when it is done. Your settings and shots are kept.</p>
   <div class="row"><button type="button" class="btn danger" id="reset">Reset settings</button></div>
   <p class="muted">Resets WiFi, display and scale settings, then restarts. Calibrate again afterwards.</p>
 </details>
@@ -229,7 +234,24 @@ submit('smbForm', f => Promise.all([api('/api/smb/setpoint', {value: f.value.val
 
 $('clearShots').onclick = () => confirm('Delete every saved shot?') && api('/api/shot?all=1', null, 'DELETE').then(done('Deleted'), fail);
 
-$('device').ontoggle = () => $('device').open && get('/api/device/info').then(d => {
+submit('updateForm', f => {
+  const file = f.file.files[0], fs = /littlefs/i.test(file.name), bar = $('updateProgress');
+  const x = new XMLHttpRequest(), body = new FormData();
+  body.append('file', file, file.name);
+  x.open('POST', '/api/update' + (fs ? '?fs=1' : ''));
+  bar.hidden = false;
+  x.upload.onprogress = e => bar.value = e.loaded / e.total;
+  x.onload = () => {
+    toast(x.responseText);
+    if (x.status !== 200) return bar.hidden = true;
+    const back = (n = 30) => get('/api/device/info').then(d => { toast('Back up: ' + d.version); setTimeout(() => location.reload(), 1500); },
+                                                     () => n > 0 && setTimeout(() => back(n - 1), 2000));
+    setTimeout(back, 5000);
+  };
+  x.onerror = () => toast('Upload failed');
+  x.send(body);
+});
+$('device').ontoggle= () => $('device').open && get('/api/device/info').then(d => {
   const kb = n => Math.round(n / 1024) + ' KB';
   $('info').innerHTML = [['Version', d.version], ['Board', d.board], ['Built', d.build_date + ' ' + d.build_time], ['Chip', d.chip_model + ' rev ' + d.chip_revision + ', ' + d.cpu_frequency + ' MHz'],
     ['Firmware', kb(d.firmware_size) + ' of ' + kb(d.firmware_size + d.free_space)], ['Free memory', kb(d.free_heap)], ['SDK', d.sdk_version]]

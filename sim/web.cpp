@@ -90,6 +90,28 @@ bool sim_http(const std::string& method, const std::string& path, const std::str
     return req.answered;
 }
 
+bool sim_http_upload(const std::string& path, const std::string& query, const std::vector<uint8_t>& file,
+                     AsyncWebServerResponse& out) {
+    if (!theServer) return false;
+    for (auto& r : theServer->routes) {
+        if (std::string(r.uri.c_str()) != path || !r.upload) continue;
+        AsyncWebServerRequest req;
+        req.path = String(path.c_str());
+        req.verb = HTTP_POST;
+        parse(query, false, req.params);
+        std::vector<uint8_t> buf(file);
+        const size_t piece = 1436;
+        for (size_t i = 0; i < buf.size(); i += piece) {
+            size_t n = std::min(piece, buf.size() - i);
+            r.upload(&req, "file.bin", i, buf.data() + i, n, i + n == buf.size());
+        }
+        r.fn(&req);
+        out = req.reply;
+        return req.answered;
+    }
+    return false;
+}
+
 void sim_http_line(const std::string& line) {
     std::istringstream in(line);
     std::string cmd, id, method, path, query, body;
