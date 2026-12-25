@@ -880,6 +880,19 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     request->send(response);
   });
 
+  server.on("/api/shot/note", HTTP_POST, [&shots](AsyncWebServerRequest *request) {
+    if (!request->hasParam("id", true) || !request->hasParam("note", true)) {
+      request->send(400, "text/plain", "Missing 'id' or 'note'");
+      return;
+    }
+    uint32_t id = request->getParam("id", true)->value().toInt();
+    if (!shots.requestNote(id, request->getParam("note", true)->value())) {
+      request->send(409, "text/plain", "No such shot, or busy");
+      return;
+    }
+    request->send(200, "text/plain", "OK");
+  });
+
   server.on("/api/shot", HTTP_DELETE, [&shots](AsyncWebServerRequest *request) {
     if (request->hasParam("all")) shots.requestClear();
     else if (request->hasParam("id")) shots.requestRemove(request->getParam("id")->value().toInt());

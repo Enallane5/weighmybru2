@@ -4,6 +4,7 @@
 
 static const uint32_t MAGIC = 0x53424D57;  // "WMBS"
 static const char* DIR = "/shots";
+static const char* NOTES = "/notes";
 
 String ShotLog::path(uint32_t id) {
     char p[24];
@@ -11,10 +12,52 @@ String ShotLog::path(uint32_t id) {
     return p;
 }
 
+String ShotLog::notePath(uint32_t id) {
+    char p[24];
+    snprintf(p, sizeof p, "%s/%05lu.txt", NOTES, (unsigned long)id);
+    return p;
+}
+
 void ShotLog::begin() {
     if (!LittleFS.begin(false)) return;
     if (!LittleFS.exists(DIR)) LittleFS.mkdir(DIR);
+    if (!LittleFS.exists(NOTES)) LittleFS.mkdir(NOTES);
     scan();
+    File dir = LittleFS.open(NOTES);
+    if (dir && dir.isDirectory())
+        for (File f = dir.openNextFile(); f; f = dir.openNextFile())
+            if (uint32_t id = strtoul(f.name(), nullptr, 10)) setNoteBit(id, true);
+}
+
+void ShotLog::setNoteBit(uint32_t id, bool on) {
+    uint64_t bit = 1ULL << (id % 64);
+    noteBits = on ? noteBits | bit : noteBits & ~bit;
+}
+
+bool ShotLog::requestNote(uint32_t id, const String& text) {
+    if (pendingNoteId || id < firstId || id >= nextId) return false;
+    strlcpy(pendingNote, text.c_str(), sizeof pendingNote);
+    pendingNoteId = id;
+    return true;
+}
+
+void ShotLog::writeNote(uint32_t id, const char* text) {
+    if (!*text) {
+        LittleFS.remove(notePath(id));
+        setNoteBit(id, false);
+        return;
+    }
+    File f = LittleFS.open(notePath(id), FILE_WRITE);
+    if (!f) return;
+    f.print(text);
+    f.close();
+    setNoteBit(id, true);
+}
+
+String ShotLog::readNote(uint32_t id) const {
+    if (!hasNote(id)) return "";
+    File f = LittleFS.open(notePath(id), FILE_READ);
+    return f ? f.readString() : "";
 }
 
 void ShotLog::scan() {
@@ -77,8 +120,10 @@ void ShotLog::finish(const Brew& brew) {
     f.close();
     nextId++;
     files++;
+    writeNote(nextId - 1, "");  // a note left by an earlier shot with the same number
     while (files > MAX_SHOTS && firstId < nextId) {
         if (LittleFS.remove(path(firstId))) files--;
+        writeNote(firstId, "");
         firstId++;
     }
 }
@@ -88,38 +133,57 @@ bool ShotLog::readHeader(uint32_t id, Header& h) const {
     return f && f.read((uint8_t*)&h, sizeof h) == sizeof h && h.magic == MAGIC;
 }
 
-static void appendShot(String& out, uint32_t id, const ShotLog::Header& h, bool json) {
+static void appendQuoted(String& out, const String& s, bool json) {
+    out += '"';
+    for (unsigned i = 0; i < s.length(); i++) {
+        char c = s[i];
+        if (c == '"') out += json ? "\\\"" : "\"\"";
+        else if (json && c == '\\') out += "\\\\";
+        else if ((uint8_t)c < 0x20) out += ' ';
+        else out += c;
+    }
+    out += '"';
+}
+
+static void appendShot(String& out, uint32_t id, const ShotLog::Header& h, bool json, const String& note) {
     char line[160];
     if (json) {
         snprintf(line, sizeof line,
                  "%s{\"id\":%lu,\"time\":%lu,\"seconds\":%.1f,\"first_drop\":%s,\"dose\":%.1f,\"yield\":%.1f,"
-                 "\"target\":%.1f,\"avg_flow\":%.2f,\"manual\":%s}",
+                 "\"target\":%.1f,\"avg_flow\":%.2f,\"manual\":%s",
                  out.length() > 1 ? "," : "", (unsigned long)id, (unsigned long)h.time, h.durationMs / 1000.0f,
                  h.firstDropMs < 0 ? "null" : String(h.firstDropMs / 1000.0f, 1).c_str(), h.dose10 / 10.0f,
                  h.yield10 / 10.0f, h.target10 / 10.0f, h.avgFlow100 / 100.0f, h.flags & 1 ? "true" : "false");
     } else {
-        snprintf(line, sizeof line, "%lu,%lu,%.1f,%s,%.1f,%.1f,%.1f,%.2f\n", (unsigned long)id,
+        snprintf(line, sizeof line, "%lu,%lu,%.1f,%s,%.1f,%.1f,%.1f,%.2f,", (unsigned long)id,
                  (unsigned long)h.time, h.durationMs / 1000.0f,
                  h.firstDropMs < 0 ? "" : String(h.firstDropMs / 1000.0f, 1).c_str(), h.dose10 / 10.0f,
                  h.yield10 / 10.0f, h.target10 / 10.0f, h.avgFlow100 / 100.0f);
     }
     out += line;
+    if (json && note.length()) {
+        out += ",\"note\":";
+        appendQuoted(out, note, true);
+    } else if (!json && note.length()) {
+        appendQuoted(out, note, false);
+    }
+    out += json ? "}" : "\n";
 }
 
 String ShotLog::listJson() const {
     String out = "[";
     Header h;
     for (uint32_t id = nextId - 1; id >= firstId && id > 0; id--)
-        if (readHeader(id, h)) appendShot(out, id, h, true);
+        if (readHeader(id, h)) appendShot(out, id, h, true, readNote(id));
     out += "]";
     return out;
 }
 
 String ShotLog::summaryCsv() const {
-    String out = "id,unix_time,seconds,first_drop_s,dose_g,yield_g,target_g,avg_flow_gps\n";
+    String out = "id,unix_time,seconds,first_drop_s,dose_g,yield_g,target_g,avg_flow_gps,note\n";
     Header h;
     for (uint32_t id = firstId; id < nextId; id++)
-        if (readHeader(id, h)) appendShot(out, id, h, false);
+        if (readHeader(id, h)) appendShot(out, id, h, false, readNote(id));
     return out;
 }
 
@@ -154,14 +218,22 @@ void ShotLog::loop() {
         pendingRemove = 0;
         remove(id);
     }
+    if (uint32_t id = pendingNoteId) {
+        writeNote(id, pendingNote);
+        pendingNoteId = 0;
+    }
 }
 
 void ShotLog::remove(uint32_t id) {
+    writeNote(id, "");
     if (LittleFS.remove(path(id))) scan();
 }
 
 void ShotLog::clear() {
-    for (uint32_t id = firstId; id < nextId; id++) LittleFS.remove(path(id));
+    for (uint32_t id = firstId; id < nextId; id++) {
+        LittleFS.remove(path(id));
+        writeNote(id, "");
+    }
     scan();
     nextId = 1;
 }

@@ -16,6 +16,7 @@ public:
     size_t write(const uint8_t* b, size_t n) override { return _f ? fwrite(b, 1, n, _f.get()) : 0; }
     size_t read(uint8_t* b, size_t n) { return _f ? fread(b, 1, n, _f.get()) : 0; }
     int read() { return _f ? fgetc(_f.get()) : -1; }
+    String readString() { String s; for (int c; (c = read()) >= 0;) s += (char)c; return s; }
     int available() { if (!_f) return 0; long p = ftell(_f.get()); fseek(_f.get(), 0, SEEK_END); long e = ftell(_f.get()); fseek(_f.get(), p, SEEK_SET); return (int)(e - p); }
     size_t size() { if (!_f) return 0; long p = ftell(_f.get()); fseek(_f.get(), 0, SEEK_END); long e = ftell(_f.get()); fseek(_f.get(), p, SEEK_SET); return (size_t)e; }
     bool seek(uint32_t p) { return _f && fseek(_f.get(), p, SEEK_SET) == 0; }

@@ -46,7 +46,12 @@ bool fw_overload() { return scale.overloaded(); }
 bool sim_http(const std::string&, const std::string&, const std::string&, const std::string&, AsyncWebServerResponse&);
 bool fw_web(const char* method, const char* path, const char* body, int& code, std::string& reply) {
     AsyncWebServerResponse r;
-    if (!sim_http(method, path, "", body, r)) return false;
+    std::string url = path, query;
+    if (size_t q = url.find('?'); q != std::string::npos) {
+        query = url.substr(q + 1);
+        url.resize(q);
+    }
+    if (!sim_http(method, url, query, body, r)) return false;
     code = r.code;
     reply = r.body.c_str();
     return true;

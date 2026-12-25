@@ -37,6 +37,7 @@ public:
 
     // Called from web handlers; the main loop does the work so files are only changed from one place.
     void requestRemove(uint32_t id) { pendingRemove = id; }
+    bool requestNote(uint32_t id, const String& text);
     void requestClear() { pendingClear = true; }
     void loop();
 
@@ -52,7 +53,18 @@ private:
     volatile uint32_t pendingRemove = 0;
     volatile bool pendingClear = false;
 
+    // A note is a small text file beside the shot; which shots have one is kept here.
+    static const int NOTE_MAX = 120;
+    uint64_t noteBits = 0;
+    volatile uint32_t pendingNoteId = 0;
+    char pendingNote[NOTE_MAX + 1] = {};
+    bool hasNote(uint32_t id) const { return noteBits >> (id % 64) & 1; }
+    void setNoteBit(uint32_t id, bool on);
+    void writeNote(uint32_t id, const char* text);
+    String readNote(uint32_t id) const;
+
     static String path(uint32_t id);
+    static String notePath(uint32_t id);
     void remove(uint32_t id);
     void clear();
     bool readHeader(uint32_t id, Header& h) const;

@@ -710,6 +710,48 @@ static std::map<std::string, Test> tests() {
         r.check(std::fabs(fw_ratio() - s.finalTruth / 18.0) < 0.05, "ratio wrong");
     };
 
+    T["shot_notes"] = [](Result& r) {
+        boot();
+        std::mt19937 rng(6);
+        auto shot = [&]() {
+            cupAndTare();
+            ShotProfile p = profile(rng);
+            p.fill = 1; p.peak = 3;
+            pullShot(p, PRESS, AT_TIME, 36, 0, 6);
+            W.cup = 0; W.liquid = 0;
+            run(2);
+        };
+        auto lastId = [](const std::string& list) {
+            size_t i = list.find("\"id\":");
+            return i == std::string::npos ? 0 : atoi(list.c_str() + i + 5);
+        };
+        int code;
+        std::string list, csv, reply;
+        shot();
+        shot();
+        if (!fw_web("GET", "/api/shots", "", code, list)) { r.check(false, "no web server"); return; }
+        int id = lastId(list);
+        fw_web("POST", "/api/shot/note", ("id=" + std::to_string(id) + "&note=Sour%2C+%22grind+finer%22").c_str(), code, reply);
+        r.m["note_accepted"] = code == 200;
+        run(0.5);
+        fw_web("GET", "/api/shots", "", code, list);
+        r.m["note_in_list"] = list.find("\"note\":\"Sour, \\\"grind finer\\\"\"") != std::string::npos;
+        fw_web("GET", "/api/shots.csv", "", code, csv);
+        r.m["note_in_csv"] = csv.find("\"Sour, \"\"grind finer\"\"\"") != std::string::npos;
+        boot();
+        fw_web("GET", "/api/shots", "", code, list);
+        r.m["note_after_restart"] = list.find("grind finer") != std::string::npos;
+        fw_web("DELETE", ("/api/shot?id=" + std::to_string(id)).c_str(), "", code, reply);
+        run(0.5);
+        shot();  // gets the deleted shot's number back
+        fw_web("GET", "/api/shots", "", code, list);
+        r.m["note_gone_with_shot"] = list.find("grind finer") == std::string::npos;
+        r.check(r.m["note_accepted"] == 1 && r.m["note_in_list"] == 1, "note not saved");
+        r.check(r.m["note_in_csv"] == 1, "note missing from the CSV");
+        r.check(r.m["note_after_restart"] == 1, "note lost on restart");
+        r.check(r.m["note_gone_with_shot"] == 1, "note outlived its shot");
+    };
+
     T["summary_history"] = [](Result& r) {
         boot();
         int before = fw_shot_count();
