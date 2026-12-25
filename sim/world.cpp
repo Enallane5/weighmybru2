@@ -173,11 +173,13 @@ void sim_oled_command(uint8_t c) {
         if (oled.cmd == 0x22) { oled.page = oled.p0 = oled.arg[0]; oled.p1 = oled.arg[1] & 3; oled.fresh = true; }
         if (oled.cmd == 0x21) { oled.col = oled.c0 = oled.arg[0]; oled.c1 = oled.arg[1]; }
         if (oled.cmd == 0x81) W.contrast = oled.arg[0];
+        if (oled.cmd == 0x8D) W.oledPump = oled.arg[0] & 0x04;
         return;
     }
+    if (c == 0xAE || c == 0xAF) W.oledOn = c == 0xAF;
     oled.cmd = c;
     oled.got = 0;
-    oled.want = c == 0x21 || c == 0x22 ? 2 : c == 0x81 ? 1 : 0;
+    oled.want = c == 0x21 || c == 0x22 ? 2 : c == 0x81 || c == 0x8D ? 1 : 0;
 }
 
 void sim_i2c(uint8_t addr, const uint8_t* d, size_t n) {

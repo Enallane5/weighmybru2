@@ -594,6 +594,16 @@ static std::map<std::string, Test> tests() {
         r.check(countRx(0x11) > offs && !W.relay, "went to sleep with the pump relay on");
     };
 
+    T["oled_sleep"] = [](Result& r) {
+        boot();
+        hold(PAD_TIMER, 1.3);
+        try { run(10); } catch (std::exception&) {}
+        r.m["asleep"] = W.asleep;
+        r.m["screen_on"] = W.oledOn;
+        r.m["charge_pump_on"] = W.oledPump;
+        r.check(W.asleep && !W.oledOn && !W.oledPump, "screen's charge pump left running in deep sleep");
+    };
+
     T["idle_noise"] = [](Result& r) {
         boot();
         cupAndTare();

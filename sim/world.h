@@ -55,6 +55,7 @@ struct World {
     unsigned long framePushes = 0;   // screen updates, whole or partial
     unsigned long oledBytes = 0;     // bytes sent to the screen
     int contrast = 0x8F;
+    bool oledOn = true, oledPump = true;
     bool asleep = false;
     bool inverted = false;
 

@@ -1011,8 +1011,13 @@ void Display::showWeightWithFlowAndTimer(float weight) {
     push();
 }
 
+// The charge pump keeps drawing current with the panel off, so stop it too.
 void Display::setPowerSave(bool on) {
-    if (displayConnected) display->ssd1306_command(on ? SSD1306_DISPLAYOFF : SSD1306_DISPLAYON);
+    if (!displayConnected) return;
+    if (on) display->ssd1306_command(SSD1306_DISPLAYOFF);
+    display->ssd1306_command(SSD1306_CHARGEPUMP);
+    display->ssd1306_command(on ? 0x10 : 0x14);
+    if (!on) display->ssd1306_command(SSD1306_DISPLAYON);
 }
 
 // Skip the 11 ms I2C transfer when the picture has not changed.
