@@ -32,7 +32,7 @@ void WiFiClass::setRouter(bool on) {
 }
 
 bool WiFiClass::mode(wifi_mode_t m) {
-    if (m != WIFI_OFF) W.radioStarted = true;
+    if (m != WIFI_OFF) W.radioStarted = W.wifiStarted = true;
     if (!(m & WIFI_STA)) beganAt = -1;
     if (!(m & WIFI_AP)) apUp = false;
     mode_ = m;

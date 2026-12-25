@@ -206,7 +206,11 @@ void sim_i2c(uint8_t addr, const uint8_t* d, size_t n) {
 // ---- ESP-NOW and the StopMyBru box ---------------------------------------
 
 static esp_now_recv_cb_t rxcb = nullptr;
-esp_err_t esp_now_init() { return ESP_OK; }
+esp_err_t esp_now_init() {
+    if (WiFi.getMode() == WIFI_OFF) throw std::runtime_error("esp_now_init without WiFi");
+    W.espNowUp = true;
+    return ESP_OK;
+}
 esp_err_t esp_now_register_recv_cb(esp_now_recv_cb_t cb) { rxcb = cb; return ESP_OK; }
 esp_err_t esp_now_add_peer(const esp_now_peer_info_t*) { return ESP_OK; }
 esp_err_t esp_now_del_peer(const uint8_t*) { return ESP_OK; }

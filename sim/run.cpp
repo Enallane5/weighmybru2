@@ -673,6 +673,24 @@ static std::map<std::string, Test> tests() {
         r.check(r.m["asleep_after_shot"] == 1, "kept running on a flat battery");
     };
 
+    T["wifi_off_boot"] = [](Result& r) {
+        Preferences p;
+        p.begin("wifi", false);
+        p.putBool("enabled", false);
+        p.end();
+        double t0 = W.t;
+        boot();
+        r.m["boot_s"] = W.t - t0;
+        r.m["wifi_started"] = W.wifiStarted;
+        bool wifiAtBoot = W.wifiStarted;
+        hold(PAD_TARE, 5.5);
+        run(8);
+        r.m["wifi_after_hold"] = WiFi.getMode() != WIFI_OFF;
+        r.m["smb_link_after_hold"] = W.espNowUp;
+        r.check(!wifiAtBoot, "WiFi started at boot while switched off");
+        r.check(r.m["wifi_after_hold"] == 1 && W.espNowUp, "holding the tare pad didn't bring WiFi and StopMyBru back");
+    };
+
     T["oled_sleep"] = [](Result& r) {
         boot();
         hold(PAD_TIMER, 1.3);

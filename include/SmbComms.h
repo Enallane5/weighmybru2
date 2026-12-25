@@ -78,6 +78,8 @@ private:
     uint8_t         _smbMac[6]        = {0};
     bool            _hasPairedMac     = false;
     bool            _peerRegistered   = false;
+    bool            _linkUp           = false;
+    void            startLink();
 
     // Pairing broadcast timing
     unsigned long   _pairingStartTime  = 0;

@@ -15,7 +15,14 @@ SmbComms::SmbComms() {
 // ============================================================
 void SmbComms::begin() {
     loadFromNVS();
+    startLink();
+}
 
+// ESP-NOW runs on the WiFi driver and panics if started without it, so with
+// WiFi switched off the link waits until WiFi is turned on.
+void SmbComms::startLink() {
+    if (_linkUp || WiFi.getMode() == WIFI_OFF) return;
+    _linkUp = true;
     if (esp_now_init() != ESP_OK) {
         Serial.println("SMB ESP-NOW: init FAILED");
         return;
@@ -42,6 +49,7 @@ void SmbComms::begin() {
 
 // ============================================================
 void SmbComms::update() {
+    if (!_linkUp) startLink();
     if (_state != SmbPairingState::BROADCASTING) return;
 
     unsigned long now = millis();

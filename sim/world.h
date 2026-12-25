@@ -32,6 +32,8 @@ struct World {
     bool batteryWired = true;       // false: nothing on the battery pin (USB only)
     int batteryPinMode = 0;
     bool radioStarted = false;      // Bluetooth or WiFi has been switched on
+    bool wifiStarted = false;
+    bool espNowUp = false;
     bool bleConnected = false;
 
     // things on the platform

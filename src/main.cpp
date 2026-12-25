@@ -155,14 +155,11 @@ void setup() {
   WiFi.setSleep(true);
   Serial.println("WiFi power management enabled for battery optimization");
   
-  // CRITICAL: Always setup WiFi first (like tare button scenario)
-  // This ensures all WiFi subsystems are properly initialized
-  // Then disable it cleanly if needed (replicating tare button sequence)
-  Serial.println("FORCING WiFi initialization to replicate tare button scenario...");
-  setupWiFiForced(); // Use forced setup to bypass state checks
-
-  // Wait for WiFi to fully stabilize after BLE is already running
-  delay(1500);
+  // With WiFi switched off the radio stays off, instead of joining and starting the hotspot only to stop them again.
+  if (loadWiFiEnabledState()) {
+    setupWiFiForced();
+    delay(1500);
+  }
   Serial.printf("Version: %s\n", ESP.getSdkVersion());
   // Initialize scale with error handling - don't block web server if HX711 fails
   Serial.println("Initializing scale...");
@@ -224,24 +221,6 @@ void setup() {
   brew.begin();
   shotLog.begin();
   setupWebServer(scale, flowRate, bluetoothScale, oledDisplay, batteryMonitor, smbComms, powerManager, brew, shotLog);
-  
-  // CRITICAL: After full initialization, check if WiFi should be disabled
-  // This exactly replicates the tare button scenario: WiFi started, then disabled
-  Serial.println("=== POST-INITIALIZATION WiFi STATE CHECK ===");
-  if (!loadWiFiEnabledState()) {
-    Serial.println("WiFi should be disabled - applying clean shutdown like tare button");
-    Serial.println("(WiFi was initialized first, now disabling cleanly)");
-    
-    // Small delay to ensure all systems are stable (like tare button timing)
-    delay(100);
-    
-    // Now call disableWiFi() exactly like tare button does
-    disableWiFi();
-    
-    Serial.println("WiFi cleanly disabled - 0.05A power consumption expected");
-  } else {
-    Serial.println("WiFi should remain enabled - no action needed");
-  }
 }
 
 void loop() {
