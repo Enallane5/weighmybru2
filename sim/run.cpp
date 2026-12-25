@@ -752,6 +752,33 @@ static std::map<std::string, Test> tests() {
         r.check(r.m["note_gone_with_shot"] == 1, "note outlived its shot");
     };
 
+    T["shot_list_cache"] = [](Result& r) {
+        extern unsigned long sim_fs_opens;
+        boot();
+        std::mt19937 rng(7);
+        for (int i = 0; i < 6; i++) {
+            cupAndTare();
+            ShotProfile p = profile(rng);
+            p.fill = 1; p.peak = 3;
+            pullShot(p, PRESS, AT_TIME, 36, 0, 6);
+            W.cup = 0; W.liquid = 0;
+            run(2);
+        }
+        int code;
+        std::string first, second, after, reply;
+        if (!fw_web("GET", "/api/shots", "", code, first)) { r.check(false, "no web server"); return; }
+        unsigned long opens = sim_fs_opens;
+        fw_web("GET", "/api/shots", "", code, second);
+        r.m["files_opened_for_list"] = (double)(sim_fs_opens - opens);
+        fw_web("DELETE", "/api/shot?id=3", "", code, reply);
+        run(0.5);
+        fw_web("GET", "/api/shots", "", code, after);
+        r.m["deleted_shot_listed"] = after.find("\"id\":3,") != std::string::npos;
+        r.m["same_list"] = first == second;
+        r.check(r.m["files_opened_for_list"] == 0, "the list reads every shot file");
+        r.check(r.m["same_list"] == 1 && r.m["deleted_shot_listed"] == 0, "cached list is wrong");
+    };
+
     T["summary_history"] = [](Result& r) {
         boot();
         int before = fw_shot_count();

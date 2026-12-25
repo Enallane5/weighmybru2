@@ -221,6 +221,8 @@ esp_err_t esp_now_send(const uint8_t*, const uint8_t* data, size_t len) {
 
 // ---- LittleFS on a host folder -------------------------------------------
 
+unsigned long sim_fs_opens = 0;
+
 namespace fs {
 std::string sim_fs_root() {
     const char* r = getenv("SIM_FS");
@@ -228,6 +230,7 @@ std::string sim_fs_root() {
 }
 static std::string hostPath(const char* p) { return sim_fs_root() + p; }
 File FS::open(const char* path, const char* mode, bool) {
+    ::sim_fs_opens++;
     std::string hp = hostPath(path);
     if (std::filesystem::is_directory(hp)) return File(nullptr, path, true);
     std::string m = mode[0] == 'r' ? "rb" : (mode[0] == 'a' ? "ab" : "wb");

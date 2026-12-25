@@ -63,6 +63,13 @@ private:
     void writeNote(uint32_t id, const char* text);
     String readNote(uint32_t id) const;
 
+    // Headers already read, so the history list doesn't open every file each time.
+    struct Cached {
+        uint32_t id;
+        Header h;
+    };
+    mutable Cached cache[MAX_SHOTS] = {};
+
     static String path(uint32_t id);
     static String notePath(uint32_t id);
     void remove(uint32_t id);

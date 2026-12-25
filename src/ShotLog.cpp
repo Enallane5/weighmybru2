@@ -118,6 +118,7 @@ void ShotLog::finish(const Brew& brew) {
     f.write((const uint8_t*)w10, h.samples * sizeof(int16_t));
     f.write((const uint8_t*)f100, h.samples * sizeof(int16_t));
     f.close();
+    cache[nextId % MAX_SHOTS] = {nextId, h};
     nextId++;
     files++;
     writeNote(nextId - 1, "");  // a note left by an earlier shot with the same number
@@ -129,8 +130,16 @@ void ShotLog::finish(const Brew& brew) {
 }
 
 bool ShotLog::readHeader(uint32_t id, Header& h) const {
+    Cached& c = cache[id % MAX_SHOTS];
+    if (c.id == id) {
+        h = c.h;
+        return true;
+    }
     File f = LittleFS.open(path(id), FILE_READ);
-    return f && f.read((uint8_t*)&h, sizeof h) == sizeof h && h.magic == MAGIC;
+    if (!f || f.read((uint8_t*)&h, sizeof h) != sizeof h || h.magic != MAGIC) return false;
+    c.h = h;
+    c.id = id;
+    return true;
 }
 
 static void appendQuoted(String& out, const String& s, bool json) {
@@ -225,6 +234,7 @@ void ShotLog::loop() {
 }
 
 void ShotLog::remove(uint32_t id) {
+    if (cache[id % MAX_SHOTS].id == id) cache[id % MAX_SHOTS].id = 0;
     writeNote(id, "");
     if (LittleFS.remove(path(id))) scan();
 }
@@ -234,6 +244,7 @@ void ShotLog::clear() {
         LittleFS.remove(path(id));
         writeNote(id, "");
     }
+    for (Cached& c : cache) c.id = 0;
     scan();
     nextId = 1;
 }
