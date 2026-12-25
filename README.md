@@ -26,6 +26,8 @@ This is a modified version of WeighMyBru by 031devstudios, tuned for using the s
 
 The web installer on weighmybru.com installs the original firmware, not this one. Build and flash this version with PlatformIO as below. `sim/` holds a PC simulator of the scale: `python sim/simtest.py` runs the tests and `python sim/live.py` gives you a virtual scale in the browser. Serial debug messages are left out of the build; add `-DWMB_DEBUG` to `build_src_flags` in `platformio.ini` to get them back.
 
+This version splits the flash into two firmware slots, so the first install has to be over USB (firmware and filesystem). Calibration, WiFi and saved shots are kept. After that, Settings > Device takes a `firmware.bin` or `littlefs.bin` over WiFi. Holding the tare pad for 5 s switches WiFi on or off.
+
 ## Documentation
 
 The documentation, build video guide, flashing software etc. can be found on the website. 
@@ -41,6 +43,7 @@ The documentation, build video guide, flashing software etc. can be found on the
 - Automatic shot timer, time to first drop when started by hand
 - Dose, ratio and target yield, with a stop cue that learns your drip
 - Shot history with CSV export
+- Firmware and web page updates over WiFi
 - Adjustable decimal point readings
 - Different modes for to cater for espresso and pour-overs
 
