@@ -223,23 +223,31 @@ void BluetoothScale::update() {
     
     // Handle connection state changes
     if (!deviceConnected && oldDeviceConnected) {
-        delay(500); // Give the bluetooth stack time to get ready
+        oldDeviceConnected = false;
+        pendingAdvertise = true;
+        pendingHello = false;
+        stateChangedAt = now;
+    }
+    if (pendingAdvertise && now - stateChangedAt >= 500) {
+        pendingAdvertise = false;
         server->startAdvertising();
         Serial.println("BluetoothScale: Start advertising after disconnect");
-        oldDeviceConnected = deviceConnected;
     }
-    
+
     if (deviceConnected && !oldDeviceConnected) {
         Serial.println("BluetoothScale: Client connected");
-        oldDeviceConnected = deviceConnected;
+        oldDeviceConnected = true;
+        pendingAdvertise = false;
+        pendingHello = true;
+        stateChangedAt = now;
         lastHeartbeat = now;
-        
-        // Send initialization response for WeighMyBru client
-        delay(100); // Give time for connection to stabilize
-        sendNotificationRequest();
+    }
+    if (pendingHello && now - stateChangedAt >= 100) {
+        pendingHello = false;
+        sendNotificationRequest();  // initialization response for WeighMyBru clients
     }
     
-    if (deviceConnected) {
+    if (deviceConnected && !pendingHello) {
         // Send weight updates - faster for GaggiMate brewing applications
         if (scale && (now - lastWeightSent >= WEIGHT_SEND_INTERVAL)) {
             float currentWeight = scale->getCurrentWeight();

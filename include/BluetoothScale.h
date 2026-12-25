@@ -58,6 +58,8 @@ private:
     bool oldDeviceConnected;
     uint32_t lastHeartbeat;
     uint32_t lastWeightSent;
+    uint32_t stateChangedAt = 0;  // the stack needs a moment after connect or disconnect
+    bool pendingAdvertise = false, pendingHello = false;
     float lastWeight;
     int8_t connectionRSSI; // Store RSSI value for connected device
     uint16_t connectionHandle; // Store connection handle for RSSI queries
