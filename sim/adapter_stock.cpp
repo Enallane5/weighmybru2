@@ -39,6 +39,9 @@ int fw_shot_count() { return 0; }
 bool fw_summary() { return false; }
 void fw_set(const char*, float) {}
 void fw_pair_smb() {}
+float fw_shown_weight() { return NAN; }
+int fw_shown_decimals() { return -1; }
+bool fw_overload() { return false; }
 
 // The original firmware's web server is not simulated.
 #include <string>

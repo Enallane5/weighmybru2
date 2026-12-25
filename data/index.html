@@ -88,7 +88,7 @@ stream({
 
 function render() {
   const d = live;
-  $('weight').textContent = fmt(d.weight, decimals);
+  $('weight').textContent = d.overload ? 'Over 500' : fmt(d.weight, decimals == 2 && (d.state == 1 || Math.abs(d.flow) >= 0.05 || Math.abs(d.weight) >= 100) ? 1 : decimals);
   $('time').textContent = fmt(d.ms / 1000, 1);
   $('flow').textContent = fmt(d.flow, 1);
   $('ratio').textContent = d.ratio ? '1:' + d.ratio.toFixed(2) : '--';

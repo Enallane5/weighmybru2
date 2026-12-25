@@ -34,6 +34,12 @@ bool fw_summary() { return brew.state() == Brew::DONE; }
 void fw_set(const char*, float) {}
 void fw_pair_smb() {}
 
+#include "Display.h"
+extern Display oledDisplay;
+float fw_shown_weight() { return oledDisplay.shownWeight(); }
+int fw_shown_decimals() { return oledDisplay.shownDecimals(); }
+bool fw_overload() { return scale.overloaded(); }
+
 #include <ESPAsyncWebServer.h>
 bool sim_http(const std::string&, const std::string&, const std::string&, const std::string&, AsyncWebServerResponse&);
 bool fw_web(const char* method, const char* path, const char* body, int& code, std::string& reply) {

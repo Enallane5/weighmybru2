@@ -367,6 +367,77 @@ static std::map<std::string, Test> tests() {
         r.check(r.m["timer_running"] == 0, "beans going in started the timer");
     };
 
+    // A reading sitting on a rounding edge must not flip the last digit.
+    T["oled_flicker"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        W.extra = 18.05;
+        run(3);
+        int flips = 0;
+        float last = fw_shown_weight();
+        for (int i = 0; i < 200; i++) {
+            run(0.05);
+            float now = fw_shown_weight();
+            if (now != last) flips++;
+            last = now;
+        }
+        r.m["flips_in_10s"] = std::isnan(last) ? -1 : flips;
+        r.check(r.m["flips_in_10s"] >= 0 && r.m["flips_in_10s"] <= 1, "last digit flickers");
+    };
+
+    T["hundredths"] = [](Result& r) {
+        boot();
+        int code;
+        std::string reply;
+        if (!fw_web("POST", "/api/decimal-setting", "decimals=2", code, reply)) { r.check(false, "no decimals setting"); return; }
+        cupAndTare();
+        W.extra = 18.26;
+        run(4);
+        r.m["steady_shown"] = fw_shown_weight();
+        r.m["steady_decimals"] = fw_shown_decimals();
+        r.m["screen_vs_reading"] = std::fabs(fw_shown_weight() - fw_weight());
+        {
+            int flips = 0;
+            float last = fw_shown_weight();
+            for (int i = 0; i < 100; i++) {
+                run(0.05);
+                if (fw_shown_weight() != last) flips++;
+                last = fw_shown_weight();
+            }
+            r.m["hundredths_flips_5s"] = flips;
+        }
+        W.extra = 0;
+        run(3);
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        run(12);
+        r.m["shot_decimals"] = fw_shown_decimals();
+        W.machineSwitch = false;
+        fw_web("POST", "/api/decimal-setting", "decimals=1", code, reply);
+        run(1);
+        r.m["setting_1_decimals"] = fw_shown_decimals();
+        r.check(r.m["steady_decimals"] == 2 && r.m["screen_vs_reading"] <= 0.03, "no hundredths when steady");
+        r.check(r.m["hundredths_flips_5s"] <= 2, "hundredths flicker");
+        r.check(std::fabs(r.m["steady_shown"] - 18.26) < 0.04, "hundredths too far from the true weight");
+        r.check(r.m["shot_decimals"] == 1, "hundredths during a shot");
+        r.check(r.m["setting_1_decimals"] == 1, "setting ignored");
+    };
+
+    T["overload"] = [](Result& r) {
+        boot();
+        cupAndTare(300);
+        W.extra = 150;
+        run(2);
+        r.m["at_450g"] = fw_overload();
+        W.extra = 250;
+        run(2);
+        r.m["at_550g"] = fw_overload();
+        W.extra = 0;
+        run(2);
+        r.m["back_to_300g"] = fw_overload();
+        r.check(r.m["at_450g"] == 0 && r.m["at_550g"] == 1 && r.m["back_to_300g"] == 0, "overload not shown past 500 g");
+    };
+
     T["calibrate"] = [](Result& r) {
         boot();
         int code;

@@ -130,7 +130,7 @@ void webLoop() {
   lastLive = now;
   if (events.avgPacketsWaiting() > 4) return;
 
-  char json[240];
+  char json[300];
   char* p = json;
   char* end = json + sizeof json;
   p += snprintf(p, end - p, "{\"state\":%d,\"ms\":%lu", (int)liveBrew->state(), (unsigned long)liveBrew->elapsedMs());
@@ -141,8 +141,8 @@ void webLoop() {
   num(p, end, "ratio", liveBrew->ratio(), 2);
   num(p, end, "first_drop", liveBrew->firstDropSeconds(), 1);
   num(p, end, "avg_flow", liveBrew->averageFlow() > 0 ? liveBrew->averageFlow() : NAN, 2);
-  if (p < end) snprintf(p, end - p, ",\"cue\":%s,\"manual\":%s}", liveBrew->cue() ? "true" : "false",
-                        liveBrew->manualStart() ? "true" : "false");
+  if (p < end) snprintf(p, end - p, ",\"cue\":%s,\"manual\":%s,\"overload\":%s}", liveBrew->cue() ? "true" : "false",
+                        liveBrew->manualStart() ? "true" : "false", liveScale->overloaded() ? "true" : "false");
   events.send(json, "live");
 
   if (now - lastStatus >= 3000) {
@@ -203,7 +203,7 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
 
   // Pre-cache settings to avoid delays on first page load
   Serial.println("Pre-caching settings for faster page loads...");
-  getCachedDecimals();        // This will cache the decimal setting
+  display.setDecimals(getCachedDecimals());
   getStoredSSID();            // This will cache WiFi credentials
 
   // Register API route first
@@ -563,12 +563,13 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     request->send(200, "application/json", json);
   });
 
-  server.on("/api/decimal-setting", HTTP_POST, [](AsyncWebServerRequest *request) {
+  server.on("/api/decimal-setting", HTTP_POST, [&display](AsyncWebServerRequest *request) {
     if (request->hasParam("decimals", true)) {
       int decimals = request->getParam("decimals", true)->value().toInt();
       if (decimals < 0) decimals = 0;
       if (decimals > 2) decimals = 2;
       setCachedDecimals(decimals);
+      display.setDecimals(decimals);
       request->send(200, "text/plain", "Decimal setting saved.");
     } else {
       request->send(400, "text/plain", "Missing decimals parameter");

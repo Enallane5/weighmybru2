@@ -47,6 +47,7 @@ public:
     int getMedianSamples() const { return medianSamples; }
     int getAverageSamples() const { return averageSamples; }
     String getFilterState() const;
+    bool overloaded() const;
     void saveFilterSettings();
     void loadFilterSettings();
 
@@ -62,7 +63,7 @@ private:
     bool isConnected = false;
     class FlowRate* flowRatePtr = nullptr;
 
-    double offset = 0;
+    double offset = 0, zeroRaw = 0;  // zeroRaw: the empty platform at power-on
     long lastRaw = 0;
     uint32_t lastSampleMs = 0;
     float intervalMs = 0;

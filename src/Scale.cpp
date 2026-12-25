@@ -38,7 +38,7 @@ bool Scale::begin() {
     double sum = 0;
     uint32_t t0 = millis();
     for (int i = 0; i < 10; i++) sum += hx711.read();
-    offset = sum / 10;
+    offset = zeroRaw = sum / 10;
     intervalMs = (millis() - t0) / 10.0f;
     Serial.printf("HX711 ready, %.0f samples/s\n", sampleRate());
     return true;
@@ -77,6 +77,11 @@ float Scale::getWeight() {
 
 void Scale::tare() {
     if (isConnected) tarePending = true;
+}
+
+// The load cell is rated 500 g, and a pinned HX711 means far past it.
+bool Scale::overloaded() const {
+    return isConnected && (labs(lastRaw) >= 8300000 || fabs((lastRaw - zeroRaw) / calibrationFactor) > 500.0);
 }
 
 void Scale::nudgeZero(float grams) {

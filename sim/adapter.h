@@ -22,6 +22,10 @@ int fw_shot_count();
 bool fw_summary();
 void fw_set(const char* key, float value);
 void fw_pair_smb();
+// What the OLED shows; NAN / -1 / false where the firmware has no such thing.
+float fw_shown_weight();
+int fw_shown_decimals();
+bool fw_overload();
 #include <string>
 // A request through the firmware's web handlers; false when the build has none.
 bool fw_web(const char* method, const char* path, const char* body, int& code, std::string& reply);

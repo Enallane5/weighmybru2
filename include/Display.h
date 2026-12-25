@@ -48,6 +48,9 @@ public:
     void setWiFiManager(class WiFiManager* wifi);
     
     void setBrew(class Brew* b) { brew = b; }
+    void setDecimals(int d) { decimals = constrain(d, 0, 2); }
+    float shownWeight() const { return shownSteps * stepFor(shownPlaces); }
+    int shownDecimals() const { return shownPlaces; }
     
 private:
     uint8_t sdaPin;
@@ -76,7 +79,11 @@ private:
     uint8_t lastFrame[128 * 32 / 8];
     bool lastFrameValid = false;
     bool inverted = false;
-    int32_t shownTenths = 0;
+    uint8_t decimals = 1, shownPlaces = 1;
+    int32_t shownSteps = 0;
+    float fine = 0;
+    uint32_t fineMs = 0;
+    static float stepFor(int places) { return places == 2 ? 0.01f : places == 1 ? 0.1f : 1.0f; }
     uint32_t doseShown = 0;
     void push();
     void showDoseMessage(float grams);

@@ -731,11 +731,6 @@ void Display::drawWeight(float weight) {
     if (weight >= -0.1 && weight <= 0.1) {
         displayWeight = 0.0; // Force to exactly 0.0 to avoid negative sign
     }
-    // Hold the shown tenth until the reading is clearly past it, so noise on
-    // a rounding edge doesn't flip the last digit back and forth.
-    if (fabsf(displayWeight - shownTenths / 10.0f) >= 0.08f || displayWeight == 0.0f)
-        shownTenths = lroundf(displayWeight * 10);
-    displayWeight = shownTenths / 10.0f;
     
     // Format weight string with consistent spacing (without "g" unit)
     String weightStr;
@@ -815,25 +810,46 @@ void Display::showWeightWithFlowAndTimer(float weight) {
     uint16_t w, h;
     
     display->clearDisplay();
-    
-    // Apply deadband to prevent flickering between 0.0g and -0.0g
-    float displayWeight = weight;
-    if (weight >= -0.1 && weight <= 0.1) {
-        displayWeight = 0.0;
+
+    if (scalePtr && scalePtr->overloaded()) {
+        display->setTextSize(2);
+        display->setCursor(4, 1);
+        display->print("OVERLOAD");
+        display->setTextSize(1);
+        display->setCursor(4, 22);
+        display->print("max 500 g");
+        push();
+        return;
     }
-    
-    // Split weight into integer and decimal parts for custom rendering
-    bool isNegative = displayWeight < 0;
-    float absWeight = abs(displayWeight);
-    int integerPart = (int)absWeight;
-    int decimalPart = (int)((absWeight - integerPart) * 10 + 0.5); // Round to 1 decimal
-    
-    // Handle carry-over when decimal part rounds to 10 (e.g., 4.95 -> 5.0)
-    if (decimalPart >= 10) {
-        integerPart += 1;
-        decimalPart = 0;
+
+    // Hundredths only while the reading is steady and fits; a shot in progress shows tenths.
+    int places = decimals;
+    bool steady = flowRatePtr && fabsf(flowRatePtr->getFlowRate()) < 0.05f && !(brew && brew->running());
+    if (places == 2 && (fabsf(weight) >= 100 || !steady)) places = 1;
+    if (places == 2) {
+        // Hundredths sit inside the HX711's noise: average about a second so the last digit holds still.
+        uint32_t now = millis();
+        if (!fineMs || fabsf(weight - fine) > 0.05f) fine = weight;
+        else fine += (weight - fine) * min(1.0f, (now - fineMs) / 1000.0f);
+        fineMs = now;
+        weight = fine;
+    } else {
+        fineMs = 0;
     }
-    
+    float step = stepFor(places);
+    float deadband = places == 2 ? 0.02f : places == 1 ? 0.1f : 0.5f;
+    // Hold the shown value until the reading is clearly past it, so noise on
+    // a rounding edge doesn't flip the last digit back and forth.
+    if (fabsf(weight) <= deadband) shownSteps = 0;
+    else if (places != shownPlaces || fabsf(weight - shownSteps * step) >= step * 0.8f) shownSteps = lroundf(weight / step);
+    shownPlaces = places;
+
+    bool isNegative = shownSteps < 0;
+    int32_t steps = labs(shownSteps);
+    int32_t unit = places == 2 ? 100 : places == 1 ? 10 : 1;
+    int integerPart = steps / unit;
+    int decimalPart = steps % unit;
+
     // Draw weight with custom decimal point - positioned at left middle
     display->setTextSize(3);
     int weightY = 5; // Middle of 32-pixel screen (size 3 text is ~21px tall, so (32-21)/2 ≈ 5)
@@ -854,18 +870,22 @@ void Display::showWeightWithFlowAndTimer(float weight) {
     display->getTextBounds(intStr, 0, 0, &x1, &y1, &w, &h);
     currentX += w;
     
-    // Draw smaller decimal point (size 1) positioned to align with baseline
-    display->setTextSize(1);
-    display->setCursor(currentX, weightY + 11); // Offset from weight baseline for alignment
-    display->print(".");
-    display->getTextBounds(".", 0, 0, &x1, &y1, &w, &h);
-    currentX += w;
-    
-    // Draw decimal digit in size 2 for better readability
-    display->setTextSize(2);
-    display->setCursor(currentX, weightY + 3); // Positioned relative to weight baseline
-    display->print(String(decimalPart));
-    
+    if (places > 0) {
+        // Draw smaller decimal point (size 1) positioned to align with baseline
+        display->setTextSize(1);
+        display->setCursor(currentX, weightY + 11); // Offset from weight baseline for alignment
+        display->print(".");
+        display->getTextBounds(".", 0, 0, &x1, &y1, &w, &h);
+        currentX += w;
+
+        // Draw decimal digits in size 2 for better readability
+        char dec[3];
+        snprintf(dec, sizeof dec, places == 2 ? "%02d" : "%d", decimalPart);
+        display->setTextSize(2);
+        display->setCursor(currentX, weightY + 3); // Positioned relative to weight baseline
+        display->print(dec);
+    }
+
     // Right side: Timer and flow rate stacked (size 2)
     display->setTextSize(2);
     
