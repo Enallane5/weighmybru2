@@ -21,6 +21,7 @@
     <label class="check"><input type="checkbox" name="auto_start">Start the timer on the first drops</label>
     <label class="check"><input type="checkbox" name="auto_tare">Tare by itself when a cup goes on the empty scale</label>
     <label class="check"><input type="checkbox" name="zero_track">Keep the empty scale at zero (corrects slow drift)</label>
+    <label class="check"><input type="checkbox" id="sound">Beep and buzz on this phone at Stop now</label>
     <label>Ratio 1: <input name="ratio" type="number" step="0.05" min="1" max="20"></label>
     <label>Target when no dose is saved (g) <input name="target" type="number" step="0.5" min="1" max="1000"></label>
     <label>Saved dose (g), 0 for none <input name="dose" type="number" step="0.1" min="0" max="60"></label>
@@ -137,6 +138,8 @@ function loadBrew() {
   });
 }
 loadBrew();
+$('sound').checked = localStorage.sound !== 'off';
+$('sound').onchange = e => localStorage.sound = e.target.checked ? 'on' : 'off';
 submit('brewForm', f => api('/api/brew', values(f)).then(() => { loadBrew(); toast('Saved'); }, fail));
 $('resetLag').onclick = () => api('/api/brew', {reset_lag: 1}).then(loadBrew);
 $('forgetCup').onclick = () => api('/api/brew', {forget_dosing_cup: 1}).then(loadBrew);

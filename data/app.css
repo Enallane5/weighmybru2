@@ -52,9 +52,13 @@ button:active, .btn:active { transform: scale(.98); }
 details { background: var(--panel); border-radius: 12px; padding: 12px 14px; margin: 12px 0; }
 summary { cursor: pointer; font-weight: 600; }
 .shots { margin-top: 8px; }
-.shot { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
-.shot div { flex: 1; }
+.shot { padding: 8px 0; border-top: 1px solid var(--line); }
+.shot .sum { display: block; width: 100%; text-align: left; background: none; border: 0; color: inherit; font: inherit; padding: 0; }
 .shot small { display: block; }
+.shot .said { font-style: italic; margin-top: 2px; }
+.shot .more { margin-top: 8px; }
+.shot canvas { width: 100%; height: 140px; display: block; }
+.shot input { width: 100%; margin: 8px 0; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; align-items: center; }
 .row.end { justify-content: flex-end; }
 

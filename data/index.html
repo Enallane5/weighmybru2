@@ -61,7 +61,28 @@
 <script>
 const $ = id => document.getElementById(id);
 const fmt = (v, d) => v == null || isNaN(v) ? '--' : (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toFixed(d);
-let live = {}, brew = {}, lastState = -1, points = [], shotsSeen = -1, decimals = 1;
+let live = {}, brew = {}, lastState = -1, points = [], ghost = [], shots = {}, shotsSeen = -1, decimals = 1, cueSeen = false;
+const esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
+const shotPoints = id => fetch('/api/shot?id=' + id).then(r => r.ok ? r.text() : '').then(t => t.trim().split('\n').slice(1).map(l => l.split(',').map(Number)));
+const loadGhost = () => get('/api/shots').then(l => l.length ? shotPoints(l[0].id) : []).then(p => { ghost = p; draw(); }).catch(() => {});
+
+// A phone only plays sound after a tap on the page, so the first tap anywhere unlocks it.
+let audio;
+addEventListener('pointerdown', () => { audio ??= new AudioContext(); audio.resume(); }, {once: true});
+function stopSound() {
+  if (localStorage.sound === 'off') return;
+  navigator.vibrate?.([120, 60, 120]);
+  if (!audio) return;
+  for (const at of [0, 0.18]) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+    o.frequency.value = 1320;
+    g.gain.setValueAtTime(0.3, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    o.connect(g).connect(audio.destination);
+    o.start(t);
+    o.stop(t + 0.15);
+  }
+}
 
 api('/api/time', {unix: Math.floor(Date.now() / 1000)});
 get('/api/brew').then(b => brew = b).catch(() => {});
@@ -69,7 +90,9 @@ get('/api/decimal-setting').then(d => decimals = d.decimals ?? 1).catch(() => {}
 
 stream({
   live(d) {
-    if (d.state === 1 && lastState !== 1) points = [];
+    if (d.state === 1 && lastState !== 1) { points = []; loadGhost(); }
+    if (d.cue && d.state === 1 && !cueSeen) stopSound();
+    cueSeen = d.cue && d.state === 1;
     if (d.state === 1 || d.state === 2) {
       const t = d.ms / 1000, last = points[points.length - 1];
       if (!last || t > last[0]) points.push([t, d.weight, d.flow]);
@@ -108,23 +131,29 @@ function render() {
   draw();
 }
 
-function draw() {
-  const c = $('graph'), r = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+const draw = () => plot($('graph'), points, live.target, ghost);
+
+// Weight and flow over time; ghost is the previous shot, drawn faint behind.
+function plot(c, points, target, ghost = []) {
+  const r = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
   if (c.width !== w * r) { c.width = w * r; c.height = h * r; }
   const g = c.getContext('2d');
   g.setTransform(r, 0, 0, r, 0, 0);
   g.clearRect(0, 0, w, h);
-  const tMax = Math.max(30, Math.ceil((points.at(-1)?.[0] || 0) / 10) * 10);
-  const wMax = Math.max(10, live.target || 0, ...points.map(p => p[1])) * 1.1;
-  const fMax = Math.max(4, ...points.map(p => p[2]));
+  const all = points.concat(ghost);
+  const tMax = Math.max(30, Math.ceil(Math.max(0, ...all.map(p => p[0])) / 10) * 10);
+  const wMax = Math.max(10, target || 0, ...all.map(p => p[1])) * 1.1;
+  const fMax = Math.max(4, ...all.map(p => p[2]));
   const x = t => 30 + (w - 60) * t / tMax, yw = v => h - 20 - (h - 30) * v / wMax, yf = v => h - 20 - (h - 30) * v / fMax;
   g.strokeStyle = '#2e2924'; g.fillStyle = '#7d7266'; g.lineWidth = 1; g.font = '11px system-ui';
   for (let t = 0; t <= tMax; t += 10) { g.beginPath(); g.moveTo(x(t), 10); g.lineTo(x(t), h - 20); g.stroke(); g.fillText(t + 's', x(t) - 8, h - 5); }
   g.fillText(Math.round(wMax) + 'g', 0, 14); g.fillText(fMax.toFixed(0) + 'g/s', w - 28, 14);
-  if (live.target) { g.setLineDash([4, 4]); g.strokeStyle = '#6b5a45'; g.beginPath(); g.moveTo(x(0), yw(live.target)); g.lineTo(w - 30, yw(live.target)); g.stroke(); g.setLineDash([]); }
-  const line = (col, y, i) => { g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); points.forEach((p, k) => k ? g.lineTo(x(p[0]), y(p[i])) : g.moveTo(x(p[0]), y(p[i]))); g.stroke(); };
-  line('#5fa8d3', yf, 2);
-  line('#e0a95f', yw, 1);
+  if (target) { g.setLineDash([4, 4]); g.strokeStyle = '#6b5a45'; g.beginPath(); g.moveTo(x(0), yw(target)); g.lineTo(w - 30, yw(target)); g.stroke(); g.setLineDash([]); }
+  const line = (pts, col, y, i, width) => { g.strokeStyle = col; g.lineWidth = width; g.beginPath(); pts.forEach((p, k) => k ? g.lineTo(x(p[0]), y(p[i])) : g.moveTo(x(p[0]), y(p[i]))); g.stroke(); };
+  line(ghost, '#5fa8d340', yf, 2, 1.5);
+  line(ghost, '#e0a95f50', yw, 1, 1.5);
+  line(points, '#5fa8d3', yf, 2, 2);
+  line(points, '#e0a95f', yw, 1, 2);
 }
 
 $('tare').onclick = () => api('/api/tare');
@@ -153,17 +182,32 @@ function edit(title, html, save) {
 $('history').ontoggle = () => $('history').open && loadShots();
 function loadShots() {
   get('/api/shots').then(list => {
-    $('shots').innerHTML = list.length ? list.map(s => `<div class="shot">
-      <div><b>${s.yield.toFixed(1)} g</b> in ${Math.round(s.seconds)} s${s.dose ? ' · 1:' + (s.yield / s.dose).toFixed(2) : ''}
-      <small class="muted">${s.time ? new Date(s.time * 1000).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'}) : '#' + s.id}${s.first_drop != null ? ' · first drop ' + s.first_drop.toFixed(1) + ' s' : ''} · ${s.avg_flow.toFixed(1)} g/s</small></div>
-      <a class="btn" href="/api/shot?id=${s.id}" download>CSV</a>
-      <button class="btn" onclick="delShot(${s.id})" aria-label="Delete">✕</button></div>`).join('') : '<p class="muted">No shots yet.</p>';
+    shots = Object.fromEntries(list.map(s => [s.id, s]));
+    $('shots').innerHTML = list.length ? list.map(s => `<div class="shot" id="shot${s.id}">
+      <button class="sum" onclick="openShot(${s.id})"><b>${s.yield.toFixed(1)} g</b> in ${Math.round(s.seconds)} s${s.dose ? ' · 1:' + (s.yield / s.dose).toFixed(2) : ''}
+      <small class="muted">${s.time ? new Date(s.time * 1000).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'}) : '#' + s.id}${s.first_drop != null ? ' · first drop ' + s.first_drop.toFixed(1) + ' s' : ''} · ${s.avg_flow.toFixed(1)} g/s</small>
+      ${s.note ? `<small class="said">${esc(s.note)}</small>` : ''}</button>
+      <div class="more" hidden></div></div>`).join('') : '<p class="muted">No shots yet.</p>';
   }).catch(() => {});
+}
+function openShot(id) {
+  const more = $('shot' + id).querySelector('.more'), s = shots[id];
+  more.hidden = !more.hidden;
+  if (more.hidden) return;
+  more.innerHTML = `<canvas height="140" aria-label="Shot graph"></canvas>
+    <input maxlength="120" placeholder="Note: taste, grind, beans" value="${esc(s.note || '')}">
+    <div class="row"><button class="btn" onclick="saveNote(${id})">Save note</button><a class="btn" href="/api/shot?id=${id}" download>CSV</a><button class="btn" onclick="delShot(${id})">Delete</button></div>`;
+  shotPoints(id).then(p => plot(more.querySelector('canvas'), p, s.target));
+}
+function saveNote(id) {
+  const note = $('shot' + id).querySelector('input').value.trim();
+  api('/api/shot/note', {id, note}).then(() => { toast('Note saved'); setTimeout(loadShots, 300); }, e => toast('Failed: ' + e));
 }
 function delShot(id) { if (confirm('Delete this shot?')) api('/api/shot?id=' + id, null, 'DELETE').then(() => setTimeout(loadShots, 300)); }
 
 addEventListener('resize', draw);
 render();
+loadGhost();
 </script>
 </body>
 </html>
