@@ -19,6 +19,9 @@ void Brew::begin() {
         targetSet = p.getFloat("target", 36.0f);
         lag = p.getFloat("lag", 1.2f);
         autoOn = p.getBool("auto", true);
+        autoTareOn = p.getBool("autotare", true);
+        zeroTrackOn = p.getBool("zerotrack", true);
+        dosingCupG = p.getFloat("dosecup", 0);
         p.end();
     }
 }
@@ -31,6 +34,9 @@ void Brew::save() {
     p.putFloat("target", targetSet);
     p.putFloat("lag", lag);
     p.putBool("auto", autoOn);
+    p.putBool("autotare", autoTareOn);
+    p.putBool("zerotrack", zeroTrackOn);
+    p.putFloat("dosecup", dosingCupG);
     p.end();
 }
 
@@ -39,6 +45,7 @@ void Brew::loop() {
     if (!r) return;
     uint32_t now = millis();
     if (r & REQ_TARE) tare();
+    if (r & REQ_CALIBRATE) calibrate(calGrams);
     if (r & REQ_RESET) reset();
     if (r & (REQ_START | REQ_START_PUMP)) {
         if (st != RUNNING) start(r & REQ_START_PUMP, now, true);
@@ -106,13 +113,55 @@ uint32_t Brew::onset() const {
     return cross1 - min(cross1, (uint32_t)back);
 }
 
+static const float ZERO_TRACK_GPS = 0.02f;   // slower than the slowest drips, faster than load-cell creep
+
+// Between shots: follow drift near zero, tare a cup set down on an empty platform,
+// and take the beans as the dose when the learned dosing cup is on.
+void Brew::watchPlatform(float& w, float q, uint32_t ms) {
+    if (st == RUNNING || pending.load() & REQ_TARE) return;
+    if (zeroTrackOn && st == IDLE && !cross1 && !dosing && fabsf(w) < 0.3f && fabsf(q) < 0.03f && ms - tareMs > 2000) {
+        float most = ZERO_TRACK_GPS * (ms - lastMs) / 1000.0f;
+        float g = constrain(w, -most, most);
+        scale.nudgeZero(g);
+        w -= g;
+        base -= g;
+        settleW -= g;
+        taredG += g;
+    }
+    float load = w + taredG;
+    if (load < 2.0f) {
+        empty = true;
+        dosing = false;
+        emptyMs = ms;
+    } else if (empty && ms - emptyMs > 3000) {
+        empty = false;  // filled slowly, so it is being weighed, not set down
+    }
+    if (fabsf(w - settleW) > 0.3f) {
+        settleW = w;
+        settleMs = ms;
+    }
+    if (ms - settleMs < 800 || fabsf(q) > 0.1f) return;
+    if (empty && taredG > 0 && autoTareOn) {
+        tare();  // the tared cup came off: back to plain zero
+    } else if (empty && load >= 10.0f && autoTareOn && settleMs - emptyMs < 1500 && (int32_t)(ms - holdAutoTareUntil) >= 0) {
+        bool cup = dosingCupG > 0 && fabsf(load - dosingCupG) < 1.0f;
+        tare();
+        autoTaredG = w;
+        dosing = cup;
+    } else if (dosing && w >= 3.0f && w <= 40.0f && ms - settleMs >= 1500) {
+        setDose(w);
+        dosing = false;
+    }
+}
+
 void Brew::onReading(float w, float q, uint32_t ms) {
+    watchPlatform(w, q, ms);
     minSinceTare = min(minSinceTare, w);
 
     switch (st) {
     case IDLE:
         trackOnset(w, q, ms);
-        if (autoOn && cross2 && q >= 0.4f && ms - tareMs > 1500) {
+        if (autoOn && !dosing && cross2 && q >= 0.4f && ms - tareMs > 1500) {
             start(false, onset(), false);
             dropMs = startMs;
         }
@@ -228,8 +277,19 @@ void Brew::tare() {
     if (st == IDLE && containerTared && w >= 3.0f && w <= 40.0f && minSinceTare >= -1.0f &&
         fabsf(flow.getFlowRate()) < 0.2f) {
         setDose(w);
+        if (taredG >= 5.0f && taredG <= 300.0f && fabsf(taredG - dosingCupG) > 0.3f) {
+            dosingCupG = taredG;
+            save();
+        }
     }
-    containerTared = w > 3.0f;
+    taredG += w;
+    if (taredG < 2.0f) taredG = 0;
+    empty = taredG < 2.0f;
+    containerTared = taredG > 3.0f;
+    autoTaredG = 0;
+    dosing = false;
+    settleW = 0;
+    settleMs = millis();
     scale.tare();
     tareMs = millis();
     minSinceTare = 0;
@@ -277,6 +337,38 @@ void Brew::setTarget(float g) {
 
 void Brew::setAutoStart(bool on) {
     autoOn = on;
+    save();
+}
+
+void Brew::setAutoTare(bool on) {
+    autoTareOn = on;
+    save();
+}
+
+void Brew::setZeroTracking(bool on) {
+    zeroTrackOn = on;
+    save();
+}
+
+// A test weight set down on the empty scale may have been tared away: put it back first.
+void Brew::calibrate(float knownGrams) {
+    if (autoTaredG > 0 && fabsf(lastWeight) < 1.0f) {
+        scale.nudgeZero(-autoTaredG);
+        taredG -= autoTaredG;
+        autoTaredG = 0;
+        empty = false;
+    }
+    scale.calibrate(knownGrams);
+}
+
+void Brew::holdAutoTare(uint32_t ms) {
+    holdAutoTareUntil = millis() + ms;
+    if (ms) empty = false;
+}
+
+void Brew::forgetDosingCup() {
+    dosingCupG = 0;
+    dosing = false;
     save();
 }
 

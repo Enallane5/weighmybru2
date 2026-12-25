@@ -19,11 +19,13 @@
   <summary>Brewing</summary>
   <form id="brewForm">
     <label class="check"><input type="checkbox" name="auto_start">Start the timer on the first drops</label>
+    <label class="check"><input type="checkbox" name="auto_tare">Tare by itself when a cup goes on the empty scale</label>
+    <label class="check"><input type="checkbox" name="zero_track">Keep the empty scale at zero (corrects slow drift)</label>
     <label>Ratio 1: <input name="ratio" type="number" step="0.05" min="1" max="20"></label>
     <label>Target when no dose is saved (g) <input name="target" type="number" step="0.5" min="1" max="1000"></label>
     <label>Saved dose (g), 0 for none <input name="dose" type="number" step="0.1" min="0" max="60"></label>
-    <div class="kv"><span>Drip after the cue</span><span id="lag"></span></div>
-    <div class="row"><button class="primary">Save</button><button type="button" class="btn" id="resetLag">Forget learned drip</button></div>
+    <div class="kv"><span>Drip after the cue</span><span id="lag"></span><span>Dosing cup</span><span id="dosingCup"></span></div>
+    <div class="row"><button class="primary">Save</button><button type="button" class="btn" id="resetLag">Forget learned drip</button><button type="button" class="btn" id="forgetCup">Forget dosing cup</button></div>
   </form>
   <form id="decimalsForm">
     <label>Decimals on the screen
@@ -128,11 +130,16 @@ stream({ live(d) { $('weightNow').textContent = (d.weight ?? 0).toFixed(1) + ' g
          status(s) { $('shotTotal').textContent = s.shots; } });
 
 function loadBrew() {
-  get('/api/brew').then(b => { fill($('brewForm'), {auto_start: b.auto_start, ratio: b.ratio, target: b.target_set, dose: b.dose}); $('lag').textContent = b.lag.toFixed(1) + ' s of flow'; });
+  get('/api/brew').then(b => {
+    fill($('brewForm'), {auto_start: b.auto_start, auto_tare: b.auto_tare, zero_track: b.zero_track, ratio: b.ratio, target: b.target_set, dose: b.dose});
+    $('lag').textContent = b.lag.toFixed(1) + ' s of flow';
+    $('dosingCup').textContent = b.dosing_cup ? b.dosing_cup.toFixed(1) + ' g: set it down with beans in and the dose saves itself' : 'learned from the next dose you weigh';
+  });
 }
 loadBrew();
 submit('brewForm', f => api('/api/brew', values(f)).then(() => { loadBrew(); toast('Saved'); }, fail));
 $('resetLag').onclick = () => api('/api/brew', {reset_lag: 1}).then(loadBrew);
+$('forgetCup').onclick = () => api('/api/brew', {forget_dosing_cup: 1}).then(loadBrew);
 get('/api/decimal-setting').then(d => $('decimalsForm').decimals.value = d.decimals);
 $('decimalsForm').decimals.onchange = e => api('/api/decimal-setting', {decimals: e.target.value}).then(done('Saved'), fail);
 
@@ -140,6 +147,7 @@ function loadScale() {
   get('/api/scale/status').then(s => { $('factor').textContent = s.calibration_factor.toFixed(4); $('hx').textContent = s.connected ? 'connected' : 'not found'; });
 }
 $('scale').ontoggle = () => {
+  api('/api/brew', {hold_auto_tare: $('scale').open ? 120 : 0});
   if (!$('scale').open) return;
   loadScale();
   get('/api/filter-settings').then(f => fill($('filterForm'), f));

@@ -299,8 +299,79 @@ static std::map<std::string, Test> tests() {
         r.check(r.m["networks_found"] == 1 && r.m["loop_max_gap_ms"] < 60, "scan results missing");
     };
 
+    T["auto_tare"] = [](Result& r) {
+        boot();
+        W.cup = 95;
+        run(3);
+        r.m["after_cup_down"] = fw_weight();
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        run(12);
+        r.m["mid_shot"] = fw_weight();
+        W.machineSwitch = false;
+        run(10);
+        W.cup = 0; W.liquid = 0;
+        run(3);
+        for (int i = 1; i <= 30; i++) {  // beans poured straight onto the platform
+            W.extra = 30.0 * i / 30;
+            run(0.2);
+        }
+        run(3);
+        r.m["slow_fill"] = fw_weight();
+        r.check(std::fabs(r.m["after_cup_down"]) < 0.2, "cup not tared when set down");
+        r.check(r.m["mid_shot"] > 5, "tared during the shot");
+        r.check(std::fabs(r.m["slow_fill"] - 30) < 0.3, "tared something being weighed");
+    };
+
+    T["zero_track"] = [](Result& r) {
+        boot();
+        run(3);
+        W.driftPerMin = 0.3;
+        run(300);
+        r.m["empty_after_5min"] = fw_weight();
+        W.driftPerMin = 0;
+        cupAndTare();
+        for (int i = 1; i <= 60; i++) {  // a slow drip into the tared cup, 0.05 g/s
+            W.extra = 0.05 * i;
+            run(1);
+        }
+        r.m["slow_drip_kept"] = fw_weight();
+        r.check(std::fabs(r.m["empty_after_5min"]) < 0.1, "empty scale drifted away from zero");
+        r.check(std::fabs(r.m["slow_drip_kept"] - 3.0) < 0.2, "zero tracking ate a slow drip");
+    };
+
+    T["dosing_cup"] = [](Result& r) {
+        boot();
+        W.cup = 40;
+        run(1.5);
+        tap(PAD_TARE);
+        run(4);
+        W.extra = 18.0;
+        run(3);
+        tap(PAD_TARE);  // the usual way: tare the cup, add beans, tare again
+        run(4);
+        W.cup = 0; W.extra = 0;
+        run(3);
+        int code; std::string reply;
+        fw_web("POST", "/api/brew", "dose=0", code, reply);
+        W.cup = 40;  // next morning: the same cup goes down, beans go in
+        run(3);
+        for (int i = 1; i <= 20; i++) {
+            W.extra = 18.4 * i / 20;
+            run(0.2);
+        }
+        run(4);
+        r.m["dose"] = fw_dose();
+        r.m["timer_running"] = fw_timer_running();
+        r.check(std::fabs(r.m["dose"] - 18.4) < 0.15, "dose not taken from the dosing cup");
+        r.check(r.m["timer_running"] == 0, "beans going in started the timer");
+    };
+
     T["calibrate"] = [](Result& r) {
         boot();
+        int code;
+        std::string reply;
+        fw_web("POST", "/api/brew", "hold_auto_tare=120", code, reply);  // the page does this while open
         fw_web_tare();
         run(3);
         W.extra = 100;

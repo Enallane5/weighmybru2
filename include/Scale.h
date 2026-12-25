@@ -25,6 +25,7 @@ public:
     // Tare and calibration run over the next readings instead of blocking.
     // Both may be requested from any task; the work happens in update().
     void tare();
+    void nudgeZero(float grams);  // move the zero by a hair, for drift
     void tare(uint8_t) { tare(); }
     bool isTaring() const { return tareLeft > 0 || tarePending; }
     void calibrate(float knownGrams);

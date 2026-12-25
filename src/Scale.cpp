@@ -79,6 +79,11 @@ void Scale::tare() {
     if (isConnected) tarePending = true;
 }
 
+void Scale::nudgeZero(float grams) {
+    offset += (double)grams * calibrationFactor;
+    shiftReadings(-grams);
+}
+
 void Scale::calibrate(float knownGrams) {
     if (isConnected && knownGrams > 0) calPending = knownGrams;
 }

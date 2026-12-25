@@ -17,6 +17,7 @@ public:
         REQ_STOP = 8,
         REQ_RESET = 16,
         REQ_BUTTON = 32,      // timer pad: start, stop, reset in turn
+        REQ_CALIBRATE = 64,
     };
     enum State : uint8_t { IDLE, RUNNING, DONE };
 
@@ -27,6 +28,11 @@ public:
         buttonMs = pressedMs;
         pending.fetch_or(REQ_BUTTON);
     }
+    void requestCalibration(float knownGrams) {
+        calGrams = knownGrams;
+        pending.fetch_or(REQ_CALIBRATE);
+    }
+    void holdAutoTare(uint32_t ms);  // while the calibration page is open
     void loop();
     void onReading(float weight, float flow, uint32_t ms);
     void beforeSleep();
@@ -51,10 +57,16 @@ public:
     float ratioSetting() const { return ratioSet; }
     float targetSetting() const { return targetSet; }
     bool autoStart() const { return autoOn; }
+    bool autoTare() const { return autoTareOn; }
+    bool zeroTracking() const { return zeroTrackOn; }
+    float dosingCup() const { return dosingCupG; }
     void setDose(float g);
     void setRatio(float r);
     void setTarget(float g);
     void setAutoStart(bool on);
+    void setAutoTare(bool on);
+    void setZeroTracking(bool on);
+    void forgetDosingCup();
     void resetLearning();
 
 private:
@@ -84,6 +96,18 @@ private:
     bool containerTared = false;
     bool autoOn = true;
 
+    // What sits on the platform, counting what tares took off; empty means nothing is on it.
+    float taredG = 0;
+    bool empty = true;
+    bool autoTareOn = true, zeroTrackOn = true;
+    float dosingCupG = 0;     // learned from the first dose weighed the usual way
+    bool dosing = false;      // that cup is on: the beans going in become the dose
+    float settleW = 0;
+    uint32_t settleMs = 0;
+    float autoTaredG = 0;     // the last tare was automatic and took this much off
+    uint32_t holdAutoTareUntil = 0, emptyMs = 0;
+    volatile float calGrams = 0;
+
     bool cueOn = false;
     uint32_t cueMs = 0;
     float cueWeight = 0, cueFlow = 0, lag = 1.2f;
@@ -97,6 +121,8 @@ private:
     void reset();
     void tare();
     void trackOnset(float w, float q, uint32_t ms);
+    void watchPlatform(float& w, float q, uint32_t ms);
+    void calibrate(float knownGrams);
     uint32_t onset() const;
     void finalize();
     void save();

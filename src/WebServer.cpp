@@ -401,12 +401,12 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   }
 });
 
-  server.on("/api/calibrate", HTTP_POST, [&scale](AsyncWebServerRequest *request){
+  server.on("/api/calibrate", HTTP_POST, [&scale, &brew](AsyncWebServerRequest *request){
     if (request->hasParam("knownWeight", true)) {
       String value = request->getParam("knownWeight", true)->value();
       float knownWeight = value.toFloat();
       if (knownWeight > 0 && scale.isHX711Connected()) {
-        scale.calibrate(knownWeight);
+        brew.requestCalibration(knownWeight);
         request->send(200, "text/plain", "Calibrating with " + String(knownWeight, 1) + " g");
       } else {
         request->send(400, "text/plain", "Invalid known weight or scale reading");
@@ -816,11 +816,13 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html").setCacheControl("no-cache");
 
   server.on("/api/brew", HTTP_GET, [&brew](AsyncWebServerRequest *request) {
-    char json[200];
+    char json[280];
     snprintf(json, sizeof json,
-             "{\"dose\":%.1f,\"ratio\":%.2f,\"target\":%.1f,\"target_set\":%.1f,\"auto_start\":%s,\"lag\":%.2f}",
+             "{\"dose\":%.1f,\"ratio\":%.2f,\"target\":%.1f,\"target_set\":%.1f,\"auto_start\":%s,\"lag\":%.2f,"
+             "\"auto_tare\":%s,\"zero_track\":%s,\"dosing_cup\":%.1f}",
              brew.dose(), brew.ratioSetting(), brew.target(), brew.targetSetting(),
-             brew.autoStart() ? "true" : "false", brew.lagSeconds());
+             brew.autoStart() ? "true" : "false", brew.lagSeconds(), brew.autoTare() ? "true" : "false",
+             brew.zeroTracking() ? "true" : "false", brew.dosingCup());
     request->send(200, "application/json", json);
   });
 
@@ -837,6 +839,12 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     if (request->hasParam("auto_start", true))
       brew.setAutoStart(request->getParam("auto_start", true)->value() == "true");
     if (request->hasParam("reset_lag", true)) brew.resetLearning();
+    if (request->hasParam("auto_tare", true))
+      brew.setAutoTare(request->getParam("auto_tare", true)->value() == "true");
+    if (request->hasParam("zero_track", true))
+      brew.setZeroTracking(request->getParam("zero_track", true)->value() == "true");
+    if (request->hasParam("forget_dosing_cup", true)) brew.forgetDosingCup();
+    if (num("hold_auto_tare", v)) brew.holdAutoTare((uint32_t)constrain(v, 0.0f, 120.0f) * 1000);
     request->send(200, "text/plain", "OK");
   });
 

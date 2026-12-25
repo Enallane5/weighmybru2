@@ -22,7 +22,7 @@ void fw_web_tare() { brew.request(Brew::REQ_TARE); }
 void fw_ble_start() { brew.request(Brew::REQ_START); }
 void fw_ble_stop() { brew.request(Brew::REQ_STOP); }
 void fw_ble_reset() { brew.request(Brew::REQ_RESET); }
-void fw_calibrate(float known) { scale.calibrate(known); }
+void fw_calibrate(float known) { brew.requestCalibration(known); }
 
 float fw_dose() { return brew.dose() > 0 ? brew.dose() : NAN; }
 float fw_target() { return brew.target(); }
