@@ -22,9 +22,9 @@ This scale was designed to be used in conjunction with GaggiMate, but can also b
 
 ## This version
 
-This is a modified version of WeighMyBru by 031devstudios, tuned for using the scale on its own for espresso. It reads every HX711 sample, starts and stops the shot timer by itself, saves your dose and shows the ratio, cues you when to stop, and keeps a shot history you can download as CSV. The web page is a single brewing screen plus settings and works without internet. GaggiMate and StopMyBru work as before.
+This is a modified version of WeighMyBru by 031devstudios, tuned for using the scale on its own for espresso. It reads every HX711 sample, starts and stops the shot timer by itself, tares a cup when you set it down, saves your dose and shows the ratio, cues you when to stop (with a beep on your phone), shows 0.01 g when the reading is steady, and keeps a shot history with graphs and notes that you can download as CSV. The web page is a single brewing screen plus settings and works without internet. GaggiMate and StopMyBru work as before.
 
-The web installer on weighmybru.com installs the original firmware, not this one. Build and flash this version with PlatformIO as below. `sim/` holds a PC simulator of the scale: `python sim/simtest.py` runs the tests and `python sim/live.py` gives you a virtual scale in the browser.
+The web installer on weighmybru.com installs the original firmware, not this one. Build and flash this version with PlatformIO as below. `sim/` holds a PC simulator of the scale: `python sim/simtest.py` runs the tests and `python sim/live.py` gives you a virtual scale in the browser. Serial debug messages are left out of the build; add `-DWMB_DEBUG` to `build_src_flags` in `platformio.ini` to get them back.
 
 ## Documentation
 
