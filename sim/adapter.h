@@ -22,3 +22,6 @@ int fw_shot_count();
 bool fw_summary();
 void fw_set(const char* key, float value);
 void fw_pair_smb();
+#include <string>
+// A request through the firmware's web handlers; false when the build has none.
+bool fw_web(const char* method, const char* path, const char* body, int& code, std::string& reply);

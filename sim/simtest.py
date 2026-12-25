@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SIM = ROOT / "sim"
-SKIP = {"WebServer.cpp", "BluetoothScale.cpp", "WiFiManager.cpp"}
+SKIP = {"WebServer.cpp", "BluetoothScale.cpp"}
 SEEDS = [1, 2, 3]
 RATES = [10, 80]
 
@@ -63,8 +63,8 @@ def build(variant, work):
     srcs = [p for p in (tree / "src").glob("*.cpp") if p.name not in skip]
     if variant != "stock":
         srcs.append(SIM / "web.cpp")
-    srcs += [SIM / "world.cpp", SIM / "run.cpp", SIM / f"adapter_{variant}.cpp",
-             SIM / "stubs" / "wifi_stubs.cpp", gfx / "Adafruit_GFX.cpp"]
+    srcs += [SIM / "world.cpp", SIM / "run.cpp", SIM / "wifi_model.cpp", SIM / f"adapter_{variant}.cpp",
+             gfx / "Adafruit_GFX.cpp"]
     inc = [SIM / "hal", hdr, gfx, SIM]
     cmd = compiler() + ["-std=gnu++17", "-O2", "-w", "-Wno-nullability-completeness", "-DARDUINO=10819",
                         "-DBOARD_SUPERMINI", "-DSIM", "-DWEIGHMYBRU_BUILD_NUMBER=1", '-DWEIGHMYBRU_COMMIT_HASH="sim"']

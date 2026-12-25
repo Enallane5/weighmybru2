@@ -4,6 +4,8 @@
 #include "adapter.h"
 #include <Arduino.h>
 #include <Preferences.h>
+#include <WiFi.h>
+#include "WiFiManager.h"
 #include <map>
 #include <fstream>
 #include <string>
@@ -213,6 +215,88 @@ static std::map<std::string, Test> tests() {
         r.m["after_web_tare_g"] = fw_weight();
         r.check(r.m["pad_max_gap_ms"] < 60 && r.m["web_max_gap_ms"] < 60, "tare freezes the main loop");
         r.check(std::fabs(fw_weight()) < 0.05, "tare not accurate");
+    };
+
+    // Home WiFi drops in the middle of a shot: the scale must keep reading.
+    T["wifi_drop"] = [](Result& r) {
+        saveWiFiCredentials("HomeWiFi", "espresso1");
+        boot();
+        r.check(WiFi.settledStatus() == WL_CONNECTED, "did not join the saved network at boot");
+        cupAndTare();
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        run(4);
+        maxGap = 0;
+        WiFi.setRouter(false);
+        run(30);
+        r.m["shot_max_gap_ms"] = maxGap * 1000;
+        W.machineSwitch = false;
+        WiFi.setRouter(true);
+        run(20);
+        r.m["back_on_wifi"] = WiFi.settledStatus() == WL_CONNECTED;
+        WiFi.setRouter(false);
+        run(60);
+        r.m["hotspot_after_long_outage"] = (WiFi.getMode() & WIFI_AP) != 0;
+        r.check(r.m["shot_max_gap_ms"] < 60, "a WiFi drop froze the scale");
+        r.check(r.m["back_on_wifi"] == 1, "did not reconnect when the router came back");
+        r.check(r.m["hotspot_after_long_outage"] == 1, "no hotspot after a long outage");
+    };
+
+    // Joining a network from the settings page, wrong password first.
+    T["wifi_join"] = [](Result& r) {
+        boot();
+        int code = 0;
+        std::string reply;
+        auto ask = [&](const char* m, const char* path, const char* body) {
+            double t0 = W.t;
+            if (!fw_web(m, path, body, code, reply)) return -1.0;
+            return (W.t - t0) * 1000;
+        };
+        auto waitJoin = [&]() {
+            for (int i = 0; i < 40; i++) {
+                run(0.5);
+                ask("GET", "/api/wifi-status", "");
+                if (reply.find("\"join\":\"connecting\"") == std::string::npos) break;
+            }
+        };
+        maxGap = 0;
+        double ms = ask("POST", "/api/wifi-creds", "ssid=Kitchen-5G&password=wrongpass");
+        if (ms < 0) { r.check(false, "this build has no web server"); return; }
+        r.m["handler_ms"] = ms;
+        waitJoin();
+        r.m["wrong_password_reported"] = reply.find("wrong password") != std::string::npos;
+        r.m["hotspot_kept"] = (WiFi.getMode() & WIFI_AP) != 0;
+        ms = ask("POST", "/api/wifi-creds", "ssid=HomeWiFi&password=espresso1");
+        r.m["handler_ms"] = std::max(r.m["handler_ms"], ms);
+        waitJoin();
+        r.m["joined"] = reply.find("\"join\":\"connected\"") != std::string::npos;
+        r.m["hotspot_during"] = (WiFi.getMode() & WIFI_AP) != 0;
+        run(20);
+        r.m["hotspot_after"] = (WiFi.getMode() & WIFI_AP) != 0;
+        r.m["loop_max_gap_ms"] = maxGap * 1000;
+        r.check(r.m["handler_ms"] < 100, "the web request waits for the router");
+        r.check(r.m["loop_max_gap_ms"] < 60, "joining froze the scale");
+        r.check(r.m["wrong_password_reported"] == 1 && r.m["hotspot_kept"] == 1, "wrong password not handled");
+        r.check(r.m["joined"] == 1 && r.m["hotspot_during"] == 1 && r.m["hotspot_after"] == 0, "join did not finish as expected");
+    };
+
+    T["wifi_scan"] = [](Result& r) {
+        boot();
+        int code = 0;
+        std::string reply;
+        maxGap = 0;
+        double t0 = W.t;
+        if (!fw_web("GET", "/api/wifi-scan", "", code, reply)) { r.check(false, "this build has no web server"); return; }
+        r.m["handler_ms"] = (W.t - t0) * 1000;
+        r.m["first_code"] = code;
+        for (int i = 0; i < 20 && code != 200; i++) {
+            run(0.7);
+            fw_web("GET", "/api/wifi-scan", "", code, reply);
+        }
+        r.m["networks_found"] = reply.find("HomeWiFi") != std::string::npos;
+        r.m["loop_max_gap_ms"] = maxGap * 1000;
+        r.check(r.m["handler_ms"] < 100 && r.m["first_code"] == 202, "the scan holds the web server");
+        r.check(r.m["networks_found"] == 1 && r.m["loop_max_gap_ms"] < 60, "scan results missing");
     };
 
     T["calibrate"] = [](Result& r) {
@@ -563,7 +647,8 @@ static int live(const std::string& nvs, bool smb) {
           << ",\"machine\":" << (W.machineSwitch ? 1 : 0) << ",\"relay\":" << (W.relay ? 1 : 0)
           << ",\"smb\":" << (W.smbPresent ? 1 : 0) << ",\"cue\":" << (fw_cue() ? 1 : 0)
           << ",\"inv\":" << (W.inverted ? 1 : 0) << ",\"pour\":" << W.pourRate << ",\"sps\":" << W.sps << ",\"battery\":" << W.batteryV
-          << ",\"ble\":" << (W.bleConnected ? 1 : 0) << ",\"barista\":" << (barista ? 1 : 0) << ",\"vary\":" << (vary ? 1 : 0)
+          << ",\"ble\":" << (W.bleConnected ? 1 : 0) << ",\"router\":" << (WiFi.routerOn ? 1 : 0)
+          << ",\"wifi\":" << (WiFi.settledStatus() == WL_CONNECTED ? 1 : 0) << ",\"hotspot\":" << ((WiFi.getMode() & WIFI_AP) ? 1 : 0) << ",\"barista\":" << (barista ? 1 : 0) << ",\"vary\":" << (vary ? 1 : 0)
           << ",\"machine_cfg\":[" << base.fill << "," << base.peak << "," << base.ramp << "," << base.slope << "," << base.dripTau << "]";
         auto num = [&](const char* k, double v) { o << ",\"" << k << "\":"; if (std::isnan(v)) o << "null"; else o << v; };
         num("dose", fw_dose());
@@ -608,6 +693,7 @@ static int live(const std::string& nvs, bool smb) {
         else if (c == "barista") { barista = v != 0; in >> reaction; }
         else if (c == "battery") W.batteryV = v;
         else if (c == "ble") W.bleConnected = v != 0;
+        else if (c == "router") WiFi.setRouter(v != 0);
         else if (c == "ble_stop") fw_ble_stop();
         else if (c == "ble_reset") fw_ble_reset();
         else if (c == "drift") W.driftPerMin = v;

@@ -79,6 +79,9 @@ public:
     long toInt() const { return atol(s.c_str()); }
     bool startsWith(const String& p) const { return s.rfind(p.s, 0) == 0; }
     bool endsWith(const String& p) const { return s.size() >= p.s.size() && s.compare(s.size() - p.s.size(), p.s.size(), p.s) == 0; }
+    void replace(const String& a, const String& b) {
+        for (size_t i = 0; !a.s.empty() && (i = s.find(a.s, i)) != std::string::npos; i += b.s.size()) s.replace(i, a.s.size(), b.s);
+    }
     int indexOf(const String& p) const { auto i = s.find(p.s); return i == std::string::npos ? -1 : (int)i; }
     String substring(unsigned a, unsigned b = 0xFFFFFFFF) const { return String(s.substr(a, b == 0xFFFFFFFF ? std::string::npos : b - a)); }
     char operator[](unsigned i) const { return s[i]; }
@@ -151,3 +154,9 @@ struct EspClass {
     void restart();
 };
 extern EspClass ESP;
+
+inline size_t strlcpy(char* d, const char* src, size_t n) {
+    size_t len = strlen(src);
+    if (n) { size_t k = len < n - 1 ? len : n - 1; memcpy(d, src, k); d[k] = 0; }
+    return len;
+}

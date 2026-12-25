@@ -166,6 +166,12 @@
         <button class="b" data-sps="80">80 readings/s</button>
       </div>
       <div class="slider"><span>Battery</span><input type="range" id="battery" min="3.0" max="4.2" step="0.01"><output></output></div>
+      <div class="row"><label>Home router</label>
+        <button class="b" data-router="1">On</button>
+        <button class="b" data-router="0">Off</button>
+        <span class="chip" id="wifiState"></span>
+      </div>
+      <p class="hint">Networks nearby: HomeWiFi (password espresso1), Kitchen-5G (kitchen99). Join one from Settings → WiFi on the phone.</p>
       <div class="row"><label>StopMyBru</label>
         <button class="b" data-smb="0">No box</button>
         <button class="b" data-smb="1">Box paired</button>
@@ -267,6 +273,7 @@ for (const b of $$("[data-cup]")) b.onclick = () => { beans = calOn = false; sen
 for (const b of $$("[data-pour]")) b.onclick = () => send("pour " + b.dataset.pour);
 for (const b of $$("[data-cmd]")) b.onclick = () => send(b.dataset.cmd);
 for (const b of $$("[data-ble]")) b.onclick = () => send("ble " + b.dataset.ble);
+for (const b of $$("[data-router]")) b.onclick = () => send("router " + b.dataset.router);
 for (const b of $$("[data-sps]")) b.onclick = () => restart({ sps: +b.dataset.sps });
 for (const b of $$("[data-smb]")) b.onclick = () => restart({ smb: b.dataset.smb === "1" });
 $("#beans").onclick = () => { beans = !beans; calOn = false; send("extra " + (beans ? +$("#beanG").value : 0)); };
@@ -356,6 +363,8 @@ function render() {
   for (const b of $$("[data-sps]")) b.classList.toggle("sel", settings.sps == b.dataset.sps);
   for (const b of $$("[data-smb]")) b.classList.toggle("sel", settings.smb == (b.dataset.smb === "1"));
   for (const b of $$("[data-ble]")) b.classList.toggle("sel", (st.ble ? "1" : "0") === b.dataset.ble);
+  for (const b of $$("[data-router]")) b.classList.toggle("sel", (st.router ? "1" : "0") === b.dataset.router);
+  $("#wifiState").textContent = (st.wifi ? "scale on home WiFi" : "scale not on home WiFi") + (st.hotspot ? " · hotspot on" : "");
   $("#beans").classList.toggle("sel", beans);
   $("#beans").textContent = beans ? "Take the beans out" : "Pour beans in";
   $("#calput").classList.toggle("sel", calOn);

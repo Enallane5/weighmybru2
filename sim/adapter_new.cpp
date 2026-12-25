@@ -33,3 +33,13 @@ int fw_shot_count() { return shotLog.count(); }
 bool fw_summary() { return brew.state() == Brew::DONE; }
 void fw_set(const char*, float) {}
 void fw_pair_smb() {}
+
+#include <ESPAsyncWebServer.h>
+bool sim_http(const std::string&, const std::string&, const std::string&, const std::string&, AsyncWebServerResponse&);
+bool fw_web(const char* method, const char* path, const char* body, int& code, std::string& reply) {
+    AsyncWebServerResponse r;
+    if (!sim_http(method, path, "", body, r)) return false;
+    code = r.code;
+    reply = r.body.c_str();
+    return true;
+}

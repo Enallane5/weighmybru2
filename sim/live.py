@@ -2,6 +2,7 @@
 
     python sim/live.py            then open http://localhost:8800
     python sim/live.py --stock    the original firmware from the master branch
+    python sim/live.py --lan      reachable from a phone on the same WiFi, at this PC's address
 
 The scale's own web pages are served on the next port up (8801), as the scale
 would serve them over its hotspot; the firmware's web handlers answer the requests.
@@ -93,7 +94,7 @@ class Sim:
         for q in list(self.clients):
             q.put(line)
 
-    STICKY = {"machine_cfg", "barista", "battery", "ble", "cup", "extra", "pour"}
+    STICKY = {"machine_cfg", "barista", "battery", "ble", "router", "cup", "extra", "pour"}
 
     def send(self, cmd):
         word = cmd.split(" ", 1)[0]
@@ -253,6 +254,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stock", action="store_true")
     ap.add_argument("--port", type=int, default=8800)
+    ap.add_argument("--lan", action="store_true")
     ap.add_argument("--work", default=os.environ.get("SIM_WORK", str(simtest.SIM / ".build")))
     a = ap.parse_args()
     work = Path(a.work)
@@ -265,12 +267,13 @@ def main():
     sim = Sim(exe, live)
     sim.start()
     Handler.sim = sim
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    host = "0.0.0.0" if a.lan else "127.0.0.1"
+    srv = ThreadingHTTPServer((host, a.port), Handler)
     srv.daemon_threads = True
     print(f"virtual scale ({variant} firmware) on http://localhost:{a.port}")
     if not a.stock:
         ScaleHandler.sim = sim
-        web = ThreadingHTTPServer(("127.0.0.1", a.port + 1), ScaleHandler)
+        web = ThreadingHTTPServer((host, a.port + 1), ScaleHandler)
         web.daemon_threads = True
         threading.Thread(target=web.serve_forever, daemon=True).start()
         print(f"its web pages on http://localhost:{a.port + 1}")

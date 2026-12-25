@@ -45,3 +45,6 @@ void fw_pair_smb() {}
 bool sim_web_live = false;
 void sim_http_line(const std::string&) {}
 void sim_events_clients(size_t) {}
+void startWebServer() {}
+void stopWebServer() {}
+bool fw_web(const char*, const char*, const char*, int&, std::string&) { return false; }
