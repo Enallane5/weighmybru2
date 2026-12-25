@@ -42,6 +42,7 @@ void fw_pair_smb() {}
 float fw_shown_weight() { return NAN; }
 int fw_shown_decimals() { return -1; }
 bool fw_overload() { return false; }
+bool fw_screen_matches() { return true; }
 
 // The original firmware's web server is not simulated.
 #include <string>

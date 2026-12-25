@@ -52,7 +52,9 @@ struct World {
 
     // OLED
     std::vector<uint8_t> frame = std::vector<uint8_t>(512);
-    unsigned long framePushes = 0;
+    unsigned long framePushes = 0;   // screen updates, whole or partial
+    unsigned long oledBytes = 0;     // bytes sent to the screen
+    int contrast = 0x8F;
     bool asleep = false;
     bool inverted = false;
 

@@ -118,6 +118,12 @@ void Display::update() {
     if (!displayConnected) {
         return;
     }
+
+    // Nothing on the screen has changed for a while: turn it down until something does.
+    if (!dimmed && millis() - changedMs > DIM_AFTER_MS && !(brew && brew->running())) {
+        dimmed = true;
+        setBrightness(1);
+    }
     
     // Check if status page timeout has elapsed
     if (showingStatusPage && millis() - statusPageStartTime > STATUS_PAGE_TIMEOUT) {
@@ -644,6 +650,7 @@ void Display::setBrightness(uint8_t brightness) {
     // SSD1306 doesn't have brightness control, but we can simulate with contrast
     display->ssd1306_command(SSD1306_SETCONTRAST);
     display->ssd1306_command(brightness);
+    if (!dimmed) this->brightness = brightness;
 }
 
 void Display::setBluetoothScale(BluetoothScale* bluetooth) {
@@ -1008,12 +1015,45 @@ void Display::setPowerSave(bool on) {
 }
 
 // Skip the 11 ms I2C transfer when the picture has not changed.
+// Only the changed columns of each 8-row page go over I2C, not all 512 bytes.
 void Display::push() {
     const uint8_t* buf = display->getBuffer();
-    if (lastFrameValid && memcmp(buf, lastFrame, sizeof lastFrame) == 0) return;
+    if (!lastFrameValid) {
+        display->display();
+    } else {
+        bool changed = false;
+        for (uint8_t page = 0; page < SCREEN_HEIGHT / 8; page++) {
+            const uint8_t* now = buf + page * SCREEN_WIDTH;
+            const uint8_t* was = lastFrame + page * SCREEN_WIDTH;
+            int x0 = 0, x1 = SCREEN_WIDTH - 1;
+            while (x0 < SCREEN_WIDTH && now[x0] == was[x0]) x0++;
+            if (x0 == SCREEN_WIDTH) continue;
+            while (now[x1] == was[x1]) x1--;
+            changed = true;
+            display->ssd1306_command(SSD1306_PAGEADDR);
+            display->ssd1306_command(page);
+            display->ssd1306_command(page);
+            display->ssd1306_command(SSD1306_COLUMNADDR);
+            display->ssd1306_command(x0);
+            display->ssd1306_command(x1);
+            Wire.setClock(400000);
+            for (int x = x0; x <= x1;) {
+                Wire.beginTransmission(SCREEN_ADDRESS);
+                Wire.write((uint8_t)0x40);
+                for (int n = 0; n < 64 && x <= x1; n++) Wire.write(now[x++]);
+                Wire.endTransmission();
+            }
+            Wire.setClock(100000);  // what the library leaves it at
+        }
+        if (!changed) return;
+    }
     memcpy(lastFrame, buf, sizeof lastFrame);
     lastFrameValid = true;
-    display->display();
+    changedMs = millis();
+    if (dimmed) {
+        dimmed = false;
+        setBrightness(brightness);
+    }
 }
 
 static void twoLines(Adafruit_SSD1306* d, const String& a, const String& b) {

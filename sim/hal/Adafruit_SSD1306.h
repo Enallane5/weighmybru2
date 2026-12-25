@@ -8,11 +8,14 @@
 #define BLACK 0
 #define SSD1306_SWITCHCAPVCC 0x02
 #define SSD1306_SETCONTRAST 0x81
+#define SSD1306_COLUMNADDR 0x21
+#define SSD1306_PAGEADDR 0x22
 #define SSD1306_DISPLAYOFF 0xAE
 #define SSD1306_DISPLAYON 0xAF
 
 void sim_oled_frame(const uint8_t* buf);
 void sim_oled_invert(bool on);
+void sim_oled_command(uint8_t c);
 
 class Adafruit_SSD1306 : public Adafruit_GFX {
 public:
@@ -22,7 +25,7 @@ public:
     void display() { pushes++; sim_oled_frame(buf); }
     void invertDisplay(bool on) { sim_oled_invert(on); }
     void dim(bool) {}
-    void ssd1306_command(uint8_t) {}
+    void ssd1306_command(uint8_t c) { sim_oled_command(c); }
     uint8_t* getBuffer() { return buf; }
     void drawPixel(int16_t x, int16_t y, uint16_t c) override {
         if (x < 0 || y < 0 || x >= width() || y >= height()) return;

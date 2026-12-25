@@ -26,6 +26,7 @@ void fw_pair_smb();
 float fw_shown_weight();
 int fw_shown_decimals();
 bool fw_overload();
+bool fw_screen_matches();   // the OLED holds exactly what the firmware drew
 #include <string>
 // A request through the firmware's web handlers; false when the build has none.
 bool fw_web(const char* method, const char* path, const char* body, int& code, std::string& reply);

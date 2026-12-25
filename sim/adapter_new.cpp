@@ -35,7 +35,9 @@ void fw_set(const char*, float) {}
 void fw_pair_smb() {}
 
 #include "Display.h"
+#include "world.h"
 extern Display oledDisplay;
+bool fw_screen_matches() { return memcmp(oledDisplay.buffer(), W.frame.data(), 512) == 0; }
 float fw_shown_weight() { return oledDisplay.shownWeight(); }
 int fw_shown_decimals() { return oledDisplay.shownDecimals(); }
 bool fw_overload() { return scale.overloaded(); }

@@ -51,6 +51,7 @@ public:
     void setDecimals(int d) { decimals = constrain(d, 0, 2); }
     float shownWeight() const { return shownSteps * stepFor(shownPlaces); }
     int shownDecimals() const { return shownPlaces; }
+    const uint8_t* buffer() const { return display->getBuffer(); }
     
 private:
     uint8_t sdaPin;
@@ -85,6 +86,10 @@ private:
     uint32_t fineMs = 0;
     static float stepFor(int places) { return places == 2 ? 0.01f : places == 1 ? 0.1f : 1.0f; }
     uint32_t doseShown = 0;
+    static const uint32_t DIM_AFTER_MS = 30000;
+    uint32_t changedMs = 0;
+    uint8_t brightness = 0x8F;
+    bool dimmed = false;
     void push();
     void showDoseMessage(float grams);
     void showSummary();

@@ -150,10 +150,47 @@ long sim_hx711_take() { W.ready = false; W.taken++; return W.sample; }
 
 void sim_oled_invert(bool on) { W.inverted = on; }
 
+static const double I2C_BYTE_S = 9 / 400000.0;
+
 void sim_oled_frame(const uint8_t* buf) {
     memcpy(W.frame.data(), buf, 512);
     W.framePushes++;
+    W.oledBytes += 512;
     W.advance(0.0115);   // 512 bytes over I2C at 400 kHz
+}
+
+// The SSD1306 side of a partial update: a page and column window, then data that fills it.
+static struct { uint8_t cmd = 0, want = 0, got = 0, arg[2] = {}; int page = 0, p0 = 0, p1 = 3, col = 0, c0 = 0, c1 = 127; bool fresh = true; } oled;
+
+void sim_oled_command(uint8_t c) {
+    W.advance(3 * I2C_BYTE_S);
+    if (oled.want) {
+        oled.arg[oled.got++] = c;
+        if (oled.got < oled.want) return;
+        oled.want = 0;
+        if (oled.cmd == 0x22) { oled.page = oled.p0 = oled.arg[0]; oled.p1 = oled.arg[1] & 3; oled.fresh = true; }
+        if (oled.cmd == 0x21) { oled.col = oled.c0 = oled.arg[0]; oled.c1 = oled.arg[1]; }
+        if (oled.cmd == 0x81) W.contrast = oled.arg[0];
+        return;
+    }
+    oled.cmd = c;
+    oled.got = 0;
+    oled.want = c == 0x21 || c == 0x22 ? 2 : c == 0x81 ? 1 : 0;
+}
+
+void sim_i2c(uint8_t addr, const uint8_t* d, size_t n) {
+    W.advance((n + 1) * I2C_BYTE_S);
+    if (addr != 0x3C || n < 2 || d[0] != 0x40) return;
+    for (size_t i = 1; i < n; i++) {
+        W.frame[oled.page * 128 + oled.col] = d[i];
+        if (++oled.col > oled.c1) {
+            oled.col = oled.c0;
+            if (++oled.page > oled.p1) oled.page = oled.p0;
+        }
+    }
+    W.oledBytes += n - 1;
+    if (oled.fresh && oled.page == oled.p0) W.framePushes++;
+    oled.fresh = false;
 }
 
 // ---- ESP-NOW and the StopMyBru box ---------------------------------------

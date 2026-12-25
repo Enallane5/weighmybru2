@@ -438,6 +438,50 @@ static std::map<std::string, Test> tests() {
         r.check(r.m["at_450g"] == 0 && r.m["at_550g"] == 1 && r.m["back_to_300g"] == 0, "overload not shown past 500 g");
     };
 
+    T["oled_traffic"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        unsigned long b0 = W.oledBytes;
+        double t0 = W.t;
+        bool same = true;
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        for (int i = 0; i < 300; i++) {
+            run(0.05);
+            same = same && fw_screen_matches();
+        }
+        W.machineSwitch = false;
+        r.m["bytes_per_s_in_shot"] = (W.oledBytes - b0) / (W.t - t0);
+        r.m["screen_matches"] = same;
+        r.check(same, "the OLED shows something other than what was drawn");
+        r.check(r.m["bytes_per_s_in_shot"] < 3000, "whole frames sent during the shot");
+    };
+
+    T["oled_dim"] = [](Result& r) {
+        boot();
+        run(5);
+        r.m["contrast_at_start"] = W.contrast;
+        run(40);
+        r.m["contrast_idle"] = W.contrast;
+        W.cup = 95;
+        run(1);
+        r.m["contrast_cup_down"] = W.contrast;
+        tap(PAD_TARE);
+        run(3);
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        int lowest = 255;
+        for (int i = 0; i < 40; i++) {
+            run(1);
+            lowest = std::min(lowest, W.contrast);
+        }
+        W.machineSwitch = false;
+        r.m["lowest_in_shot"] = lowest;
+        r.check(r.m["contrast_idle"] < r.m["contrast_at_start"], "not dimmed when idle");
+        r.check(r.m["contrast_cup_down"] == r.m["contrast_at_start"], "not bright again when used");
+        r.check(lowest == r.m["contrast_at_start"], "dimmed during a shot");
+    };
+
     T["calibrate"] = [](Result& r) {
         boot();
         int code;
