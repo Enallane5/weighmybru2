@@ -75,6 +75,17 @@ void setup() {
     delay(1000);
   }
   
+  // Before any radio starts: a nearly flat cell can't take the current.
+  batteryMonitor.begin();
+  if (batteryMonitor.hasBattery() && batteryMonitor.getBatteryVoltage() < 3.2f) {
+    if (oledDisplay.begin()) {
+      oledDisplay.showBatteryLowMessage(batteryMonitor.getBatteryVoltage(), 3000);
+      delay(3000);
+      oledDisplay.clear();
+    }
+    powerManager.sleepNow();
+  }
+
   // CRITICAL: Initialize BLE FIRST before WiFi to prevent radio conflicts
   Serial.println("Initializing BLE FIRST for GaggiMate compatibility...");
   Serial.printf("Free heap before BLE init: %u bytes\n", ESP.getFreeHeap());
@@ -194,30 +205,6 @@ void setup() {
   powerManager.begin();
   powerManager.loadAutoSleepSettings();
 
-  // Initialize battery monitor
-  batteryMonitor.begin();
-
-  // Check for low battery - prevent boot if voltage too low
-  float batteryVoltage = batteryMonitor.getBatteryVoltage();
-  if (batteryVoltage < 3.2f && batteryVoltage > 0.1f) { // > 0.1f to avoid false readings
-    Serial.printf("CRITICAL: Battery voltage too low (%.2fV) - entering sleep\n", batteryVoltage);
-    
-    // Show battery low message on display with large, centered formatting
-    if (oledDisplay.isConnected()) {
-      oledDisplay.showBatteryLowMessage(batteryVoltage, 3000);
-    }
-    
-    delay(3000); // Show message for 3 seconds
-    
-    if (oledDisplay.isConnected()) {
-      oledDisplay.clear();
-    }
-    
-    Serial.println("Forcing deep sleep now...");
-    powerManager.sleepNow();
-  }
-  
-  Serial.printf("Battery voltage OK (%.2fV) - continuing boot\n", batteryVoltage);
 
   // Show IP addresses and welcome message if display is available
   delay(100); // Small delay to ensure WiFi is fully initialized
@@ -307,6 +294,15 @@ void loop() {
   
   // Update battery monitor
   batteryMonitor.update();
+  if (batteryMonitor.flat() && !brew.running()) {
+    brew.beforeSleep();
+    if (oledDisplay.isConnected()) {
+      oledDisplay.showBatteryLowMessage(batteryMonitor.getBatteryVoltage(), 3000);
+      delay(3000);
+      oledDisplay.clear();
+    }
+    powerManager.sleepNow();
+  }
   
   // Update display less frequently for power saving
   if (millis() - lastDisplayUpdate >= 100) { // Reduced display refresh rate to 10Hz

@@ -8,7 +8,7 @@ class Brew;
 // Bluetooth is not simulated; the simulator drives Bluetooth commands through the adapter.
 class BluetoothScale {
 public:
-    void begin() {}
+    void begin() { W.radioStarted = true; }
     void begin(Scale*) {}
     void setScale(Scale*) {}
     void setDisplay(Display*) {}

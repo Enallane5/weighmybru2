@@ -29,6 +29,9 @@ struct World {
     bool hx711Present = true;
 
     double batteryV = 3.95;
+    bool batteryWired = true;       // false: nothing on the battery pin (USB only)
+    int batteryPinMode = 0;
+    bool radioStarted = false;      // Bluetooth or WiFi has been switched on
     bool bleConnected = false;
 
     // things on the platform

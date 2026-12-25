@@ -618,6 +618,61 @@ static std::map<std::string, Test> tests() {
         r.check(r.m["bar_reset"] == 0, "target bar left on after the timer was reset");
     };
 
+    T["battery_reading"] = [](Result& r) {
+        W.batteryV = 3.95;
+        boot();
+        run(3);
+        int code;
+        std::string reply;
+        fw_web("GET", "/api/battery", "", code, reply);
+        size_t i = reply.find("\"voltage\":");
+        r.m["voltage"] = i == std::string::npos ? 0 : atof(reply.c_str() + i + 10);
+        r.check(std::fabs(r.m["voltage"] - 3.95) < 0.03, "battery voltage reads wrong");
+    };
+
+    T["battery_flat_boot"] = [](Result& r) {
+        W.batteryV = 3.1;
+        try { boot(); } catch (std::exception&) {}
+        r.m["asleep"] = W.asleep;
+        r.m["radio_started"] = W.radioStarted;
+        r.check(W.asleep && !W.radioStarted, "a flat battery still powers up the radios");
+    };
+
+    T["battery_usb_only"] = [](Result& r) {
+        W.batteryWired = false;
+        try { boot(); run(10); } catch (std::exception&) {}
+        r.m["asleep"] = W.asleep;
+        r.check(!W.asleep, "a board with no battery wired went to sleep");
+    };
+
+    T["battery_flat_running"] = [](Result& r) {
+        W.batteryV = 3.9;
+        boot();
+        W.batteryV = 3.0;
+        run(2);
+        W.batteryV = 3.9;
+        try { run(15); } catch (std::exception&) {}
+        r.m["asleep_after_dip"] = W.asleep;
+        cupAndTare();
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        run(2);
+        W.batteryV = 3.05;
+        try { run(25); } catch (std::exception&) {}
+        r.m["asleep_during_shot"] = W.asleep;
+        W.machineSwitch = false;
+        try {
+            run(3);
+            if (fw_timer_running()) tap(PAD_TIMER);
+            run(30);
+        } catch (std::exception&) {}
+        r.m["asleep_after_shot"] = W.asleep;
+        r.check(!r.m["asleep_after_dip"], "a short dip put the scale to sleep");
+        r.check(!r.m["asleep_during_shot"], "a flat battery cut off a shot");
+        r.check(r.m["asleep_after_shot"] == 1, "kept running on a flat battery");
+    };
+
     T["oled_sleep"] = [](Result& r) {
         boot();
         hold(PAD_TIMER, 1.3);

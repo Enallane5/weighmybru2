@@ -12,14 +12,21 @@ void BatteryMonitor::begin() {
     pinMode(batteryPin, INPUT);
     analogReadResolution(12);  // Use 12-bit resolution (0-4095)
     analogSetAttenuation(ADC_11db);  // 0-3.3V range for better accuracy
+
+    // A divider holds the pin up against the weak pull-down; an unconnected pin falls to 0 V.
+    pinMode(batteryPin, INPUT_PULLDOWN);
+    delay(2);
+    present = analogReadMilliVolts(batteryPin) > 100;
+    pinMode(batteryPin, INPUT);
     
     // Load calibration from preferences
     preferences.begin("battery", false);
     loadCalibration();
     preferences.end();
     
-    // Take initial reading
-    update();
+    // Not update(): it skips readings in the first second after boot.
+    lastVoltage = readRawVoltage();
+    lastUpdate = millis();
     
     Serial.printf("Battery Monitor initialized on GPIO%d\n", batteryPin);
     Serial.printf("Initial voltage: %.2fV (%d%%)\n", getBatteryVoltage(), getBatteryPercentage());
@@ -41,24 +48,22 @@ void BatteryMonitor::update() {
     } else {
         lastVoltage = (lastVoltage * 0.8f) + (newVoltage * 0.2f);  // 80/20 smoothing
     }
+    lowCount = present && lastVoltage < BATTERY_EMPTY ? min(lowCount + 1, 255) : 0;
     
     lastUpdate = currentTime;
 }
 
 float BatteryMonitor::readRawVoltage() {
     // Take multiple readings for accuracy
-    int totalReading = 0;
+    uint32_t totalMv = 0;
     const int samples = 10;
     
     for (int i = 0; i < samples; i++) {
-        totalReading += analogRead(batteryPin);
+        totalMv += analogReadMilliVolts(batteryPin);  // uses the chip's factory ADC calibration
         delayMicroseconds(100);  // Small delay between readings
     }
     
-    int avgReading = totalReading / samples;
-    
-    // Convert ADC reading to voltage
-    float voltage = ((float)avgReading / ADC_RESOLUTION) * ADC_REFERENCE * VOLTAGE_DIVIDER_RATIO;
+    float voltage = totalMv / (float)samples / 1000.0f * VOLTAGE_DIVIDER_RATIO;
     
     // Apply calibration offset
     voltage += calibrationOffset;
@@ -160,11 +165,11 @@ void BatteryMonitor::calibrateVoltage(float actualVoltage) {
 }
 
 void BatteryMonitor::loadCalibration() {
-    calibrationOffset = preferences.getFloat("cal_offset", 0.0f);
+    calibrationOffset = preferences.getFloat("cal_offset_v2", 0.0f);
     Serial.printf("Battery calibration loaded: offset = %.3fV\n", calibrationOffset);
 }
 
 void BatteryMonitor::saveCalibration() {
-    preferences.putFloat("cal_offset", calibrationOffset);
+    preferences.putFloat("cal_offset_v2", calibrationOffset);
     Serial.println("Battery calibration saved");
 }

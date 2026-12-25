@@ -28,6 +28,11 @@ public:
     
     // OLED display helper - returns battery segments (0-3)
     int getBatterySegments();
+
+    // False when nothing is wired to the battery pin, e.g. a board run from USB only.
+    bool hasBattery() const { return present; }
+    // Empty for five readings in a row, so a dip under radio load doesn't count.
+    bool flat() const { return lowCount >= 5; }
     
 private:
     uint8_t batteryPin;
@@ -43,13 +48,13 @@ private:
     
     // Hardware configuration
     static constexpr float VOLTAGE_DIVIDER_RATIO = 2.0f;  // 100k + 100k resistors
-    static constexpr float ADC_REFERENCE = 3.3f;          // ESP32-S3 with ADC_11db attenuation (0-3.3V)
-    static constexpr int ADC_RESOLUTION = 4095;
     
     // Calibration and smoothing
     float calibrationOffset = 0.0f;  // Voltage adjustment for accuracy
     float lastVoltage = 0.0f;        // For smoothing readings
     unsigned long lastUpdate = 0;
+    bool present = true;
+    uint8_t lowCount = 0;
     static constexpr unsigned long UPDATE_INTERVAL = 1000; // Update every 1 second
     
     // Internal methods

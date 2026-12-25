@@ -124,12 +124,18 @@ unsigned long micros() { W.advance(2e-6); return (unsigned long)(W.t * 1e6); }
 void delay(unsigned long ms) { W.advance(ms / 1000.0); }
 void delayMicroseconds(unsigned int us) { W.advance(us / 1e6); }
 void yield() {}
-void pinMode(uint8_t, uint8_t) {}
+void pinMode(uint8_t pin, uint8_t mode) { if (pin == 7) W.batteryPinMode = mode; }
 int digitalRead(uint8_t pin) { return pin < 16 && W.t < W.padUntil[pin] ? HIGH : LOW; }
 void digitalWrite(uint8_t, uint8_t) {}
-// The battery sits behind a 1:2 divider on a 3.3 V, 12-bit ADC.
-int analogRead(uint8_t) { return (int)(W.batteryV / 6.6 * 4095 + 0.5); }
-uint32_t analogReadMilliVolts(uint8_t) { return (uint32_t)(W.batteryV * 500); }
+// The battery sits behind a 1:2 divider. With nothing wired the pin floats unless pulled down.
+static double batteryPinV() {
+    bool pulled = W.batteryPinMode == 0x09;
+    if (!W.batteryWired) return pulled ? 0 : 0.6;
+    return W.batteryV / 2 * (pulled ? 0.7 : 1.0);
+}
+// Raw counts are not calibrated: a typical S3 reaches 4095 near 3.1 V at 11 dB, not 3.3 V.
+int analogRead(uint8_t) { return (int)std::min(4095.0, batteryPinV() / 3.1 * 4095 + 0.5); }
+uint32_t analogReadMilliVolts(uint8_t) { return (uint32_t)(batteryPinV() * 1000 + 0.5); }
 void analogSetAttenuation(int) {}
 void analogSetPinAttenuation(uint8_t, int) {}
 void analogReadResolution(int) {}
