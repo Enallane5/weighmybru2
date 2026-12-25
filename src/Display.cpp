@@ -834,10 +834,10 @@ void Display::showWeightWithFlowAndTimer(float weight) {
     bool steady = flowRatePtr && fabsf(flowRatePtr->getFlowRate()) < 0.05f && !(brew && brew->running());
     if (places == 2 && (fabsf(weight) >= 100 || !steady)) places = 1;
     if (places == 2) {
-        // Hundredths sit inside the HX711's noise: average about a second so the last digit holds still.
+        // Hundredths sit inside the HX711's noise: average about two seconds so the last digit holds still.
         uint32_t now = millis();
         if (!fineMs || fabsf(weight - fine) > 0.05f) fine = weight;
-        else fine += (weight - fine) * min(1.0f, (now - fineMs) / 1000.0f);
+        else fine += (weight - fine) * min(1.0f, (now - fineMs) / 2000.0f);
         fineMs = now;
         weight = fine;
     } else {
@@ -848,7 +848,8 @@ void Display::showWeightWithFlowAndTimer(float weight) {
     // Hold the shown value until the reading is clearly past it, so noise on
     // a rounding edge doesn't flip the last digit back and forth.
     if (fabsf(weight) <= deadband) shownSteps = 0;
-    else if (places != shownPlaces || fabsf(weight - shownSteps * step) >= step * 0.8f) shownSteps = lroundf(weight / step);
+    else if (places != shownPlaces || fabsf(weight - shownSteps * step) >= step * (places == 2 ? 1.5f : 0.8f))
+        shownSteps = lroundf(weight / step);
     shownPlaces = places;
 
     bool isNegative = shownSteps < 0;
