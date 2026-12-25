@@ -14,8 +14,9 @@ bool Scale::begin() {
 
     // Pick a brewing threshold from the calibration factor unless the user has set one.
     if (!preferences.isKey("brew_thresh")) {
-        if (calibrationFactor < 1000) brewingThreshold = 0.25f;       // 3 kg, 1 mV/V cells
-        else if (calibrationFactor < 2500) brewingThreshold = 0.15f;
+        float f = fabsf(calibrationFactor);
+        if (f < 1000) brewingThreshold = 0.25f;       // 3 kg, 1 mV/V cells
+        else if (f < 2500) brewingThreshold = 0.15f;
         else brewingThreshold = 0.1f;                                // 500 g, 2 mV/V cells
         saveFilterSettings();
     }
@@ -111,7 +112,7 @@ void Scale::stepTare(long raw) {
     tareMax = max(tareMax, raw);
     if (--tareLeft > 0) return;
     int n = fastRate() ? 32 : 5;
-    if ((tareMax - tareMin) / calibrationFactor < 0.08f) {
+    if ((tareMax - tareMin) / fabsf(calibrationFactor) < 0.08f) {
         double refined = tareSum / n;
         float correction = (float)((refined - offset) / calibrationFactor);
         offset = refined;

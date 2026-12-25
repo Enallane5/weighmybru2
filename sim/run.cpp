@@ -722,6 +722,37 @@ static std::map<std::string, Test> tests() {
         r.check(minW > -0.5, "weight goes negative after a mid-stream tare");
     };
 
+    // With a load cell wired the other way round the calibration factor is negative.
+    // A tare mid-pour must still skip its refine step, or it reads low by part of the pour.
+    T["reversed_cell"] = [](Result& r) {
+        W.calib = -4195.7;
+        boot();
+        int code;
+        std::string reply;
+        fw_web("POST", "/api/brew", "hold_auto_tare=120", code, reply);
+        fw_web_tare();
+        run(3);
+        W.extra = 100;
+        run(2);
+        fw_calibrate(100);
+        run(4);
+        W.extra = 0;
+        fw_web("POST", "/api/brew", "hold_auto_tare=0", code, reply);
+        run(2);
+        cupAndTare();
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        runUntil([]() { return W.liquid > 15; }, 40);
+        double atTare = W.liquid;
+        fw_web_tare();
+        run(4);
+        W.machineSwitch = false;
+        run(8);
+        r.m["error"] = fw_weight() - (W.liquid - atTare);
+        r.check(r.m["error"] > -0.1 && r.m["error"] < 1.0, "a tare during the pour settles on a moving reading when the load cell is wired backwards");
+    };
+
     T["dose"] = [](Result& r) {
         boot();
         W.cup = 40;
