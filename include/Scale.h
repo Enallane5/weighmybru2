@@ -80,7 +80,8 @@ private:
     long lastRaw = 0;
     uint32_t lastSampleMs = 0;
     float intervalMs = 0;
-    float prevG[2] = {NAN, NAN};
+    float prevG[2] = {NAN, NAN}, prevB[2] = {NAN, NAN}, blockSum = 0;
+    int blockN = 0;
     float jitterSq = 0, shakeSq = 0, shakeLevel = 0.03f;
 
     static const int MAX_SAMPLES = 16;

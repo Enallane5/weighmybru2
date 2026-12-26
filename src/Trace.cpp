@@ -169,9 +169,9 @@ String Trace::statusJson() const {
     const char* s = state == RECORDING ? "recording" : state == ARMED || wanted ? "armed" : "off";
     File f = state == OFF ? LittleFS.open(PATH, FILE_READ) : File();
     size_t size = f ? f.size() : 0;
-    char b[200];
-    snprintf(b, sizeof b, "{\"state\":\"%s\",\"seconds\":%u,\"samples\":%lu,\"lost\":%lu,\"file\":%u,\"error\":\"%s\"}", s,
+    char b[220];
+    snprintf(b, sizeof b, "{\"state\":\"%s\",\"seconds\":%u,\"samples\":%lu,\"lost\":%lu,\"file\":%u,\"error\":\"%s\",\"ms\":%lu,\"first\":%lu}", s,
              seconds, (unsigned long)(written + (state == RECORDING ? count : 0)), (unsigned long)lost, (unsigned)size,
-             error);
+             error, (unsigned long)millis(), (unsigned long)firstMs);
     return b;
 }

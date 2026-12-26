@@ -1003,6 +1003,80 @@ static std::map<std::string, Test> tests() {
         r.check(code == 200 && reply == "/companion.json", "the kept record is not served");
     };
 
+    // One sensor recording with labelled stretches for the vibration calibration: the scale sitting still,
+    // knocks and a cup lifted and set down, the pump running before the first drop, and the pump just off.
+    // With VIB_OUT set it is copied there with its labels, for sim/vib_check.py.
+    T["vibration_traces"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        int code;
+        std::string reply, status;
+        fw_web("POST", "/api/trace", "seconds=150&now=1", code, reply);
+        run(0.5);
+        fw_web("GET", "/api/trace", "", code, status);
+        double first = jsonNum(status, "first");
+        r.check(code == 200 && status.find("recording") != std::string::npos && first > 0, "the recording did not start");
+        std::ostringstream labels;
+        labels << "{\"labels\":[";
+        bool comma = false;
+        auto label = [&](const char* kind, double from, double to) {
+            labels << (comma ? "," : "") << "{\"kind\":\"" << kind << "\",\"from\":" << std::lround(from - first)
+                   << ",\"to\":" << std::lround(to - first) << "}";
+            comma = true;
+        };
+        auto now = []() { return (double)millis(); };
+        std::uniform_real_distribution<double> amp(0.1, 0.5);
+        double t0 = now();
+        run(12);
+        label("idle", t0, now());
+        for (int k = 0; k < 3; k++) {
+            double a = amp(W.rng), at = W.t + 1, from = now();
+            hook = [&, a, at]() { W.extra = W.t > at && W.t < at + 0.4 ? a * std::sin(W.t * 60) : 0; };
+            run(5);
+            hook = nullptr;
+            W.extra = 0;
+            label("knock", from, now());
+        }
+        double from = now();
+        W.cup = 0;
+        run(1.5);
+        W.cup = 95;
+        run(5);
+        label("knock", from, now());
+        tap(PAD_TARE);
+        run(5);
+        from = now();
+        run(6);
+        label("idle", from, now());
+        std::mt19937 rng(W.rng());
+        ShotProfile p = profile(rng);
+        p.fill = 7;
+        W.shot = p;
+        W.machineSwitch = true;
+        from = now();
+        double t = W.t;
+        runUntil([]() { return W.firstDrop >= 0; }, 30);
+        label("pump", from, now() - 300);
+        r.check(W.firstDrop > t + 4, "the pump ran too short a time before the first drop");
+        runUntil([]() { return W.liquid > 30; }, 60);
+        W.machineSwitch = false;
+        from = now() + 500;
+        run(6);
+        label("off", from, now());
+        labels << "]}";
+        fw_web("DELETE", "/api/trace", "", code, reply);
+        run(1);
+        std::string root = getenv("SIM_FS") ? getenv("SIM_FS") : "sim_fs";
+        TraceFile tf;
+        bool read = tf.read(root + "/trace.bin");
+        r.check(read && tf.h.lost == 0 && !tf.samples.empty(), "the recording was not saved whole");
+        r.m["seconds"] = read && !tf.samples.empty() ? tf.samples.back().ms / 1000.0 : 0;
+        if (const char* out = getenv("VIB_OUT")) {
+            std::filesystem::copy_file(root + "/trace.bin", std::string(out) + "/trace.bin", std::filesystem::copy_options::overwrite_existing);
+            std::ofstream(std::string(out) + "/labels.json") << labels.str();
+        }
+    };
+
     // Plays the trace named by SIM_REPLAY through the firmware (sim/replay.py).
     T["replay"] = [](Result& r) {
         TraceFile tf;

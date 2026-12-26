@@ -67,6 +67,9 @@ bool Scale::update() {
         if (intervalMs > 0 && dt > max(2.5f * intervalMs, 60.0f)) {
             gapCount++;
             lastGap = (uint32_t)dt;
+            prevG[0] = prevG[1] = prevB[0] = prevB[1] = NAN;   // readings either side of a gap are not neighbours
+            blockSum = 0;
+            blockN = 0;
         }
         if (dt < 500) intervalMs += (dt - intervalMs) * 0.1f;
     }
@@ -82,11 +85,25 @@ bool Scale::update() {
     if (fabsf(d2) < 2.0f) {
         float a = min(1.0f, 2 * intervalMs / 1000.0f), e = d2 * d2 / 6;
         jitterSq += (e - jitterSq) * a;
-        // Capped so a knock fades within a second instead of reading as a running pump.
-        shakeSq += (min(e, 4 * shakeLevel * shakeLevel) - shakeSq) * a;
     }
     prevG[1] = prevG[0];
     prevG[0] = g;
+    // The pump shakes the platform a few times a second, which neighbouring readings at 80 a second barely
+    // see, so the shake works on means of about 100 ms of readings; at 10 a second that is every reading.
+    int per = intervalMs > 0 ? max(1, (int)lroundf(100.0f / intervalMs)) : 1;
+    blockSum += g;
+    if (++blockN >= per) {
+        float b = blockSum / blockN, d = b - 2 * prevB[0] + prevB[1];
+        if (fabsf(d) < 2.0f) {
+            float a = min(1.0f, 2 * blockN * intervalMs / 1000.0f), e = d * d / 6;
+            // Capped so a knock fades within a second instead of reading as a running pump.
+            shakeSq += (min(e, 4 * shakeLevel * shakeLevel) - shakeSq) * a;
+        }
+        prevB[1] = prevB[0];
+        prevB[0] = b;
+        blockSum = 0;
+        blockN = 0;
+    }
     filter(g, now);
     return true;
 }
@@ -183,6 +200,9 @@ void Scale::shiftReadings(float grams) {
     for (int i = 0; i < MAX_SAMPLES; i++) readings[i] += grams;
     prevG[0] += grams;
     prevG[1] += grams;
+    prevB[0] += grams;
+    prevB[1] += grams;
+    blockSum += grams * blockN;
     currentWeight += grams;
     if (flowRatePtr) flowRatePtr->shift(grams);
 }

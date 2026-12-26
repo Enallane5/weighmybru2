@@ -7,6 +7,8 @@ The firmware in `src/` compiled for a PC against a model of the scale, the machi
     python sim/metrics_check.py         shot measurements against the true pour
     node sim/metrics_test.js            shot measurements on hand-built shots
     node sim/dialin_test.js             shot comparison, grinder model, taste advice, scale checks
+    node sim/physics_test.js            pump curve, resistance index, stream impact, shake detector
+    python sim/vib_check.py             the vibration start tuned on some recordings, judged on others
     python sim/replay.py trace.bin      a recording from a real scale, through the firmware
     python sim/live.py                  the virtual bench in a browser
 
