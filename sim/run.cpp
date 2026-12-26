@@ -494,6 +494,8 @@ static std::map<std::string, Test> tests() {
         std::vector<uint8_t> firmware(1100000), image(917504, 0xFF), junk(50000, 0x42);
         for (size_t i = 0; i < firmware.size(); i++) firmware[i] = (uint8_t)(i * 31);
         firmware[0] = 0xE9;
+        firmware[12] = 9;   // ESP32-S3
+        firmware[13] = 0;
         memcpy(image.data() + 8, "littlefs", 8);
 
         r.m["junk_refused"] = fw_upload("", junk, reply) == 400 && Update.data.empty();
@@ -522,6 +524,109 @@ static std::map<std::string, Test> tests() {
         r.check(r.m["refused_during_shot"] == 1, "update allowed during a shot");
         r.check(r.m["firmware_written"] == 1 && r.m["restarted"] == 1, "firmware update failed");
         r.check(r.m["image_written"] == 1, "filesystem update failed");
+    };
+
+    // One update at a time; a transfer that stops is given up and the scale brews again.
+    T["update_safety"] = [](Result& r) {
+        extern int sim_firmware_kept;
+        boot();
+        std::string reply;
+        std::vector<uint8_t> firmware(600000);
+        for (size_t i = 0; i < firmware.size(); i++) firmware[i] = (uint8_t)(i * 17);
+        firmware[0] = 0xE9;
+        firmware[12] = 9;
+        firmware[13] = 0;
+        std::vector<uint8_t> esp32 = firmware;
+        esp32[12] = 0;
+        int code = fw_upload("", esp32, reply);
+        if (code < 0) { r.check(false, "no update route"); return; }
+        r.m["other_chip_refused"] = code == 400 && Update.data.empty();
+
+        r.m["hanging"] = fw_upload_to("/api/update", "", firmware, reply, 300000) == 0;
+        run(1);
+        r.m["second_refused"] = fw_upload("", firmware, reply) == 409;
+        cupAndTare();
+        fw_web_start();
+        run(1);
+        r.m["shot_while_updating"] = fw_timer_running();
+        run(20);
+        fw_web_start();
+        run(1);
+        r.m["shot_after_stall"] = fw_timer_running();
+        fw_web_stop();
+        run(1);
+        fw_ble_reset();
+        run(1);
+
+        W.batteryV = 3.3;
+        run(15);   // the reading is smoothed over several seconds
+        r.m["low_battery_refused"] = fw_upload("", firmware, reply) == 400 && reply.find("Battery") != std::string::npos;
+        W.batteryV = 3.95;
+        run(15);
+        code = fw_upload("", firmware, reply);
+        r.m["update_after"] = code == 200 && Update.data == firmware;
+
+        r.check(r.m["other_chip_refused"] == 1, "firmware for another chip accepted");
+        r.check(r.m["hanging"] == 1 && r.m["second_refused"] == 1, "two updates at once");
+        r.check(r.m["shot_while_updating"] == 0, "a shot started while firmware was being written");
+        r.check(r.m["shot_after_stall"] == 1, "a stalled update left the scale refusing shots");
+        r.check(r.m["low_battery_refused"] == 1, "updated on a nearly flat battery");
+        r.check(r.m["update_after"] == 1, "no update after a stalled one");
+    };
+
+    // A new firmware is only kept once it has run for a while, or before a deliberate sleep.
+    T["firmware_kept"] = [](Result& r) {
+        extern int sim_firmware_kept;
+        boot();
+        sim_firmware_kept = 0;
+        boot();
+        run(20);
+        r.m["kept_at_20s"] = sim_firmware_kept;
+        run(15);
+        r.m["kept_at_35s"] = sim_firmware_kept;
+        sim_firmware_kept = 0;
+        boot();
+        run(3);
+        W.batteryV = 3.05;
+        try { run(20); } catch (std::exception&) {}
+        r.m["asleep"] = W.asleep;
+        r.m["kept_before_sleep"] = sim_firmware_kept;
+        r.check(r.m["kept_at_20s"] == 0, "kept before it had run for long");
+        r.check(r.m["kept_at_35s"] == 1, "never kept");
+        r.check(r.m["asleep"] == 1 && r.m["kept_before_sleep"] == 1, "a sleep would bring the old firmware back");
+    };
+
+    // Web page files replaced one at a time keep the saved shots.
+    T["web_file_update"] = [](Result& r) {
+        std::string root = getenv("SIM_FS") ? getenv("SIM_FS") : "sim_fs";
+        boot();
+        cupAndTare();
+        pullShot(ShotProfile(), PRESS, AT_TIME, 36, 0, 25);
+        W.cup = 0; W.liquid = 0;
+        run(3);
+        int shots = fw_shot_count();
+        std::string page = "<!doctype html><p>new page</p>", reply;
+        std::vector<uint8_t> body(page.begin(), page.end());
+        int code = fw_upload_to("/api/asset", "name=index.html", body, reply);
+        if (code < 0) { r.check(false, "no single-file route"); return; }
+        std::ifstream f(root + "/index.html", std::ios::binary);
+        std::string saved((std::istreambuf_iterator<char>(f)), {});
+        r.m["saved"] = code == 200 && saved == page;
+        r.m["no_leftover"] = !std::filesystem::exists(root + "/index.html.new");
+        int bad = 0;
+        for (const char* q : {"name=../shots/00001.bin", "name=shots", "name=run.exe", "name=.hidden.js", ""})
+            bad += fw_upload_to("/api/asset", q, body, reply) == 400;
+        r.m["bad_names_refused"] = bad;
+        std::vector<uint8_t> big(6000, 'x');
+        fw_upload_to("/api/asset", "name=app.js", big, reply, 2000);
+        r.m["second_refused"] = fw_upload_to("/api/asset", "name=app.css", body, reply) == 409;
+        run(20);
+        r.m["after_stall"] = fw_upload_to("/api/asset", "name=app.css", body, reply) == 200;
+        r.m["shots_kept"] = fw_shot_count() == shots && shots > 0;
+        r.check(r.m["saved"] == 1 && r.m["no_leftover"] == 1, "web file not replaced");
+        r.check(r.m["bad_names_refused"] == 5, "a file outside the web pages accepted");
+        r.check(r.m["second_refused"] == 1 && r.m["after_stall"] == 1, "uploads overlapped or stuck");
+        r.check(r.m["shots_kept"] == 1, "saved shots lost");
     };
 
     T["calibrate"] = [](Result& r) {

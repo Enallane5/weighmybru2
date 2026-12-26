@@ -126,12 +126,68 @@ static void sendStatus(AsyncEventSourceClient* client) {
 // A page that falls behind is skipped rather than queued.
 // Restarts are left to the main loop so the reply gets out first.
 static uint32_t restartAt = 0;
-static String updateError;
-static bool updateStarted = false;
+
+// One update at a time. A transfer that stops arriving is given up, so the scale doesn't keep
+// refusing shots and the filesystem comes back.
+static const uint32_t STALLED_MS = 15000;
+struct UpdateJob {
+  AsyncWebServerRequest* owner = nullptr;
+  bool fs = false, begun = false, unmounted = false;
+  uint32_t lastData = 0;
+  String error;
+};
+static UpdateJob job;
+
+static void endJob() {
+  if (job.begun) Update.abort();
+  if (job.unmounted) LittleFS.begin(false);
+  if (liveBrew) liveBrew->setUpdating(false);
+  job = UpdateJob();
+}
+
+static const char* refuseUpdate(bool fs, const uint8_t* data, size_t len) {
+  if (liveBrew->status().state == Brew::RUNNING) return "Not during a shot";
+  if (liveBattery->hasBattery() && liveBattery->isCriticalBattery()) return "Battery too low to update";
+  if (fs) return len >= 16 && memcmp(data + 8, "littlefs", 8) == 0 ? nullptr : "Not a filesystem image";
+  if (len < 24 || data[0] != 0xE9) return "Not a firmware file";
+  if ((data[12] | data[13] << 8) != 0x0009) return "Firmware for a different chip";   // 9: ESP32-S3
+  return nullptr;
+}
+
+// One web page file replaced on its own, written beside the old one and renamed over it, so saved
+// shots and notes stay as they are.
+struct AssetJob {
+  AsyncWebServerRequest* owner = nullptr;
+  File file;
+  String name, error;
+  uint32_t lastData = 0;
+};
+static AssetJob asset;
+
+static bool webFileName(const String& n) {
+  if (n.length() == 0 || n.length() > 31 || n[0] == '.') return false;
+  for (unsigned i = 0; i < n.length(); i++) {
+    char c = n[i];
+    if (!isalnum((unsigned char)c) && c != '.' && c != '-' && c != '_') return false;
+  }
+  const char* ext = strrchr(n.c_str(), '.');
+  static const char* ok[] = {".html", ".css", ".js", ".png", ".svg", ".ico", ".json", ".gz"};
+  for (const char* e : ok)
+    if (ext && !strcmp(ext, e)) return true;
+  return false;
+}
+
+static void endAsset() {
+  if (asset.file) asset.file.close();
+  if (asset.name.length()) LittleFS.remove("/" + asset.name + ".new");
+  asset = AssetJob();
+}
 
 void webLoop() {
   static uint32_t lastLive = 0, lastStatus = 0;
   uint32_t now = millis();
+  if (job.owner && now - job.lastData > STALLED_MS) endJob();
+  if (asset.owner && now - asset.lastData > STALLED_MS) endAsset();
   if (restartAt && (int32_t)(now - restartAt) >= 0 && !liveBrew->busy()) {
     restartAt = 0;
     liveSmb->linkDown();
@@ -202,6 +258,19 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     Serial.println("=====================================");
     Serial.println();
     return;
+  }
+
+  // Halves of single-file uploads cut off by a restart.
+  {
+    String stale[8];
+    int n = 0;
+    File root = LittleFS.open("/");
+    if (root && root.isDirectory())
+      for (File f = root.openNextFile(); f && n < 8; f = root.openNextFile()) {
+        String name = f.name();
+        if (name.endsWith(".new")) stale[n++] = "/" + name;
+      }
+    for (int i = 0; i < n; i++) LittleFS.remove(stale[i]);
   }
 
   liveScale = &scale;
@@ -913,33 +982,88 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   // New firmware, or with ?fs=1 a new filesystem image, uploaded from the settings page.
   server.on("/api/update", HTTP_POST,
     [](AsyncWebServerRequest *request) {
-      bool ok = updateStarted && updateError.isEmpty() && Update.isFinished();
-      request->send(ok ? 200 : 400, "text/plain", ok ? "Updated, restarting" : updateError.isEmpty() ? "No file" : updateError);
-      updateStarted = false;
-      if (ok) restartAt = millis() + 1000;
-    },
-    [&brew](AsyncWebServerRequest *request, const String&, size_t index, uint8_t *data, size_t len, bool final) {
-      if (!index) {
-        bool fs = request->hasParam("fs");
-        updateStarted = true;
-        updateError = "";
-        if (brew.status().state == Brew::RUNNING) updateError = "Not during a shot";
-        else if (fs && (len < 16 || memcmp(data + 8, "littlefs", 8) != 0)) updateError = "Not a filesystem image";
-        else if (!fs && data[0] != 0xE9) updateError = "Not a firmware file";
-        if (!updateError.isEmpty()) return;
-        if (fs) LittleFS.end();
-        if (!Update.begin(UPDATE_SIZE_UNKNOWN, fs ? U_SPIFFS : U_FLASH)) {
-          updateError = Update.errorString();
-          return;
-        }
-      }
-      if (!updateError.isEmpty()) return;
-      if (Update.write(data, len) != len) {
-        updateError = Update.errorString();
-        Update.abort();
+      if (job.owner != request) {
+        request->send(job.owner ? 409 : 400, "text/plain", job.owner ? "Another update is running" : "No file");
         return;
       }
-      if (final && !Update.end(true)) updateError = Update.errorString();
+      bool ok = job.error.isEmpty() && Update.isFinished();
+      request->send(ok ? 200 : 400, "text/plain", ok ? "Updated, restarting" : job.error.isEmpty() ? "Upload incomplete" : job.error);
+      if (!ok) {
+        endJob();
+        return;
+      }
+      job = UpdateJob();   // shots stay refused until the restart
+      restartAt = millis() + 1000;
+    },
+    [](AsyncWebServerRequest *request, const String&, size_t index, uint8_t *data, size_t len, bool final) {
+      uint32_t now = millis();
+      if (!index) {
+        if (job.owner && job.owner != request && now - job.lastData < STALLED_MS) return;
+        if (job.owner) endJob();
+        job.owner = request;
+        job.fs = request->hasParam("fs");
+        job.lastData = now;
+        if (const char* why = refuseUpdate(job.fs, data, len)) {
+          job.error = why;
+          return;
+        }
+        liveBrew->setUpdating(true);
+        if (job.fs) {
+          LittleFS.end();
+          job.unmounted = true;
+        }
+        if (!Update.begin(UPDATE_SIZE_UNKNOWN, job.fs ? U_SPIFFS : U_FLASH)) {
+          job.error = Update.errorString();
+          return;
+        }
+        job.begun = true;
+      }
+      if (job.owner != request || !job.error.isEmpty()) return;
+      job.lastData = now;
+      if (Update.write(data, len) != len) {
+        job.error = Update.errorString();
+        return;
+      }
+      if (final && !Update.end(true)) job.error = Update.errorString();
+    });
+
+  server.on("/api/asset", HTTP_POST,
+    [](AsyncWebServerRequest *request) {
+      if (asset.owner != request) {
+        request->send(asset.owner ? 409 : 400, "text/plain", asset.owner ? "Another upload is running" : "No file");
+        return;
+      }
+      if (asset.file) asset.file.close();
+      String to = "/" + asset.name, tmp = to + ".new";
+      if (asset.error.isEmpty() && !LittleFS.rename(tmp, to)) {
+        LittleFS.remove(to);
+        if (!LittleFS.rename(tmp, to)) asset.error = "Could not save " + asset.name;
+      }
+      bool ok = asset.error.isEmpty();
+      request->send(ok ? 200 : 400, "text/plain", ok ? "Saved " + asset.name : asset.error);
+      if (ok) asset = AssetJob();
+      else endAsset();
+    },
+    [](AsyncWebServerRequest *request, const String&, size_t index, uint8_t *data, size_t len, bool) {
+      uint32_t now = millis();
+      if (!index) {
+        if (asset.owner && asset.owner != request && now - asset.lastData < STALLED_MS) return;
+        if (asset.owner) endAsset();
+        asset.owner = request;
+        asset.lastData = now;
+        String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+        if (!webFileName(name)) asset.error = "Not a web page file";
+        else if (liveBrew->status().state == Brew::RUNNING) asset.error = "Not during a shot";
+        else if (LittleFS.totalBytes() - LittleFS.usedBytes() < request->contentLength() + 16384) asset.error = "Not enough room";
+        else {
+          asset.name = name;
+          asset.file = LittleFS.open("/" + name + ".new", FILE_WRITE);
+          if (!asset.file) asset.error = "Could not save " + name;
+        }
+      }
+      if (asset.owner != request || !asset.error.isEmpty()) return;
+      asset.lastData = now;
+      if (asset.file.write(data, len) != len) asset.error = "Not enough room";
     });
 
   server.on("/api/shot/note", HTTP_POST, [&shots](AsyncWebServerRequest *request) {

@@ -112,7 +112,9 @@ public:
     void onReading(float weight, float flow, uint32_t ms);
     void beforeSleep();
     void abort(uint16_t why);   // F_ flag saying why
-    void setUpdating(bool on) { updating = on; publish(); }
+    // From the web task; the next reading publishes it.
+    void setUpdating(bool on) { updating = on; }
+    bool isUpdating() const { return updating; }
     bool busy() const;          // a shot, a tare or a calibration is under way
 
     State state() const;
@@ -176,7 +178,7 @@ private:
 
     Phase ph = READY;
     uint16_t flags = 0;
-    bool updating = false;
+    volatile bool updating = false;
 
     uint32_t startMs = 0, endMs = 0, dropMs = 0, pumpOnMs = 0, pumpOffMs = 0, flowEndMs = 0, settledMs = 0;
     uint8_t pumpOnSrc = SRC_NONE, pumpOffSrc = SRC_NONE;

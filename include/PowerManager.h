@@ -21,6 +21,8 @@ public:
     void setDisplay(Display* display);
     
     void setBrew(Brew* b) { brew = b; }
+    // Keeps a newly installed firmware; until then a reset boots the previous one again.
+    void firmwareGood();
     void handleTimerControl();
 
     // Auto-sleep feature
@@ -50,6 +52,8 @@ private:
     
     Brew* brew = nullptr;
     unsigned long lastTimerControlTime;
+    unsigned long bootMs = 0;
+    bool firmwareKept = false;
     
     void handleSleepTouch();
     void showSleepCountdown(int seconds);

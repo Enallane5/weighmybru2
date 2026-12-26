@@ -52,6 +52,7 @@ int fw_shown_decimals() { return -1; }
 bool fw_overload() { return false; }
 bool fw_screen_matches() { return true; }
 int fw_upload(const char*, const std::vector<uint8_t>&, std::string&) { return -1; }
+int fw_upload_to(const char*, const char*, const std::vector<uint8_t>&, std::string&, size_t) { return -1; }
 
 // The original firmware's web server is not simulated.
 #include <string>

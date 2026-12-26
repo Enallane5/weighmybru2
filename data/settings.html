@@ -115,11 +115,11 @@
   <summary>Device</summary>
   <div class="kv" id="info"></div>
   <form id="updateForm">
-    <label>Update from a file: firmware.bin, or littlefs.bin for the web pages <input type="file" name="file" accept=".bin" required></label>
+    <label>Update from a file: firmware.bin, or web page files (.html, .css, .js) <input type="file" name="file" accept=".bin,.html,.css,.js,.png,.svg,.ico,.json,.gz" multiple required></label>
     <progress id="updateProgress" max="1" value="0" hidden></progress>
     <div class="row"><button class="primary">Upload</button></div>
   </form>
-  <p class="muted">Not during a shot. The scale restarts when it is done. Your settings and shots are kept.</p>
+  <p class="muted">Not during a shot. Settings and shots are kept, except by a whole littlefs.bin image, which replaces every page and erases saved shots. After firmware the scale restarts, and goes back to the old firmware if the new one doesn't run.</p>
   <div class="row"><button type="button" class="btn danger" id="reset">Reset settings</button></div>
   <p class="muted">Resets WiFi, display and scale settings, then restarts. Calibrate again afterwards.</p>
 </details>
@@ -236,22 +236,32 @@ submit('smbForm', f => Promise.all([api('/api/smb/setpoint', {value: f.value.val
 
 $('clearShots').onclick = () => confirm('Delete every saved shot?') && api('/api/shot?all=1', null, 'DELETE').then(done('Deleted'), fail);
 
-submit('updateForm', f => {
-  const file = f.file.files[0], fs = /littlefs/i.test(file.name), bar = $('updateProgress');
+const send = (url, file, bar) => new Promise((ok, no) => {
   const x = new XMLHttpRequest(), body = new FormData();
   body.append('file', file, file.name);
-  x.open('POST', '/api/update' + (fs ? '?fs=1' : ''));
-  bar.hidden = false;
+  x.open('POST', url);
   x.upload.onprogress = e => bar.value = e.loaded / e.total;
-  x.onload = () => {
-    toast(x.responseText);
-    if (x.status !== 200) return bar.hidden = true;
+  x.onload = () => (x.status === 200 ? ok : no)(x.responseText);
+  x.onerror = () => no('Upload failed');
+  x.send(body);
+});
+submit('updateForm', async f => {
+  const files = [...f.file.files], bar = $('updateProgress');
+  const pages = files.filter(x => !/\.bin$/i.test(x.name));
+  if (pages.length && pages.length < files.length) return toast('Send firmware and page files separately');
+  bar.hidden = false;
+  try {
+    if (pages.length) {
+      for (const x of pages) { bar.value = 0; toast(await send('/api/asset?name=' + encodeURIComponent(x.name), x, bar)); }
+      return;
+    }
+    const file = files[0], fs = /littlefs/i.test(file.name);
+    if (fs && !confirm('A littlefs.bin image replaces every page and erases all saved shots and notes. Continue?')) return;
+    toast(await send('/api/update' + (fs ? '?fs=1' : ''), file, bar));
     const back = (n = 30) => get('/api/device/info').then(d => { toast('Back up: ' + d.version); setTimeout(() => location.reload(), 1500); },
                                                      () => n > 0 && setTimeout(() => back(n - 1), 2000));
     setTimeout(back, 5000);
-  };
-  x.onerror = () => toast('Upload failed');
-  x.send(body);
+  } catch (e) { toast(e); } finally { bar.hidden = true; }
 });
 $('device').ontoggle= () => $('device').open && get('/api/device/info').then(d => {
   const kb = n => Math.round(n / 1024) + ' KB';

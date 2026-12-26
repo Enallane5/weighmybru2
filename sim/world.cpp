@@ -246,6 +246,7 @@ esp_err_t esp_now_send(const uint8_t*, const uint8_t* data, size_t len) {
 // ---- LittleFS on a host folder -------------------------------------------
 
 unsigned long sim_fs_opens = 0;
+int sim_firmware_kept = 0;
 
 namespace fs {
 std::string sim_fs_root() {

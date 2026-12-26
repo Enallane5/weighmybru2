@@ -37,8 +37,13 @@ int fw_shown_decimals();
 bool fw_overload();
 bool fw_screen_matches();
 #include <vector>
+#include <cstdint>
+#include <string>
 // Posts a file to the update route; reply code, or -1 where the firmware has no such route.
-int fw_upload(const char* query, const std::vector<uint8_t>& file, std::string& reply);   // the OLED holds exactly what the firmware drew
+int fw_upload(const char* query, const std::vector<uint8_t>& file, std::string& reply);
+// Any upload route; with stopAt the transfer stops there and never finishes. 0 when left hanging.
+int fw_upload_to(const char* path, const char* query, const std::vector<uint8_t>& file, std::string& reply,
+                 size_t stopAt = SIZE_MAX);   // the OLED holds exactly what the firmware drew
 #include <string>
 // A request through the firmware's web handlers; false when the build has none.
 bool fw_web(const char* method, const char* path, const char* body, int& code, std::string& reply);

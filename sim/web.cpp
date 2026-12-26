@@ -2,6 +2,7 @@
 // replies and event-stream messages go out on stdout as JSON lines.
 #include <ESPAsyncWebServer.h>
 #include <iostream>
+#include <memory>
 #include <sstream>
 
 bool sim_web_live = false;
@@ -91,23 +92,29 @@ bool sim_http(const std::string& method, const std::string& path, const std::str
 }
 
 bool sim_http_upload(const std::string& path, const std::string& query, const std::vector<uint8_t>& file,
-                     AsyncWebServerResponse& out) {
+                     AsyncWebServerResponse& out, size_t stopAt) {
     if (!theServer) return false;
+    static std::vector<std::unique_ptr<AsyncWebServerRequest>> open;   // requests left hanging
     for (auto& r : theServer->routes) {
         if (std::string(r.uri.c_str()) != path || !r.upload) continue;
-        AsyncWebServerRequest req;
-        req.path = String(path.c_str());
-        req.verb = HTTP_POST;
-        parse(query, false, req.params);
+        auto req = std::make_unique<AsyncWebServerRequest>();
+        req->path = String(path.c_str());
+        req->verb = HTTP_POST;
+        req->length = file.size();
+        parse(query, false, req->params);
         std::vector<uint8_t> buf(file);
         const size_t piece = 1436;
-        for (size_t i = 0; i < buf.size(); i += piece) {
+        for (size_t i = 0; i < buf.size() && i < stopAt; i += piece) {
             size_t n = std::min(piece, buf.size() - i);
-            r.upload(&req, "file.bin", i, buf.data() + i, n, i + n == buf.size());
+            r.upload(req.get(), "file.bin", i, buf.data() + i, n, i + n == buf.size());
         }
-        r.fn(&req);
-        out = req.reply;
-        return req.answered;
+        if (stopAt < buf.size()) {
+            open.push_back(std::move(req));
+            return true;
+        }
+        r.fn(req.get());
+        out = req->reply;
+        return req->answered;
     }
     return false;
 }

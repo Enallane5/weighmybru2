@@ -3,6 +3,7 @@
 // simulator. Requests arrive from sim/live.py and are answered synchronously.
 #include "Arduino.h"
 #include "FS.h"
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -36,8 +37,10 @@ public:
     std::vector<AsyncWebParameter> params;
     AsyncWebServerResponse reply, pending;
     bool answered = false;
+    size_t length = 0;
 
     const String& url() const { return path; }
+    size_t contentLength() const { return length; }
     int method() const { return verb; }
     bool hasParam(const String& n, bool post = false, bool = false) const { return getParam(n, post) != nullptr; }
     const AsyncWebParameter* getParam(const String& n, bool post = false, bool = false) const {
@@ -142,5 +145,6 @@ bool sim_http(const std::string& method, const std::string& path, const std::str
               AsyncWebServerResponse& out);
 void sim_events_clients(size_t n);
 // A file posted to path, delivered to the upload handler in TCP-sized pieces.
+// stopAt: send only that many bytes and leave the request open, as a browser that went away.
 bool sim_http_upload(const std::string& path, const std::string& query, const std::vector<uint8_t>& file,
-                     AsyncWebServerResponse& out);
+                     AsyncWebServerResponse& out, size_t stopAt = SIZE_MAX);

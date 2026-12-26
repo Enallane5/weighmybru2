@@ -3,6 +3,17 @@
 #include "Brew.h"
 #include "BoardConfig.h"
 #include <driver/gpio.h>
+#include <esp_ota_ops.h>
+
+// The core marks a new firmware good as soon as it boots unless told to wait. Waiting means a
+// firmware that crashes or hangs in its first half minute is replaced by the one before it.
+extern "C" bool verifyRollbackLater() { return true; }
+
+void PowerManager::firmwareGood() {
+    if (firmwareKept) return;
+    firmwareKept = true;
+    esp_ota_mark_app_valid_cancel_rollback();
+}
 
 PowerManager::PowerManager(uint8_t sleepTouchPin, Display* display) 
     : sleepTouchPin(sleepTouchPin), displayPtr(display), sleepTouchThreshold(0),
@@ -18,10 +29,13 @@ void PowerManager::begin() {
     // Set up the pin as digital input with pull-down resistor for the digital touch sensor module
     // This prevents false triggers when no touch sensor is connected
     pinMode(sleepTouchPin, INPUT_PULLDOWN);
+    bootMs = millis();
+    firmwareKept = false;
     Serial.println("Power Manager initialized. Sleep touch sensor on GPIO" + String(sleepTouchPin));
 }
 
 void PowerManager::update() {
+    if (millis() - bootMs > 30000) firmwareGood();
     bool currentSleepTouchState = isSleepTouchPressed();
     unsigned long currentTime = millis();
     
@@ -123,6 +137,7 @@ void PowerManager::enterDeepSleep() {
 }
 
 void PowerManager::sleepNow() {
+    firmwareGood();   // waking from sleep is a reset, which would bring the old firmware back
     if (displayPtr != nullptr) displayPtr->setPowerSave(true);
     Serial.println("Wake-up configured on GPIO" + String(sleepTouchPin) + " going HIGH");
     Serial.flush();
