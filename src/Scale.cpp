@@ -9,7 +9,8 @@ Scale::Scale(uint8_t dataPin, uint8_t clockPin, float calibrationFactor)
 
 bool Scale::begin() {
     preferences.begin("scale", false);
-    calibrationFactor = preferences.getFloat("calib", calibrationFactor);
+    float saved = preferences.getFloat("calib", calibrationFactor);
+    if (isfinite(saved) && fabsf(saved) > 1.0f) calibrationFactor = saved;
     loadFilterSettings();
 
     // Pick a brewing threshold from the calibration factor unless the user has set one.
@@ -48,11 +49,14 @@ bool Scale::begin() {
 bool Scale::update() {
     if (!isConnected) return false;
     if (tarePending) startTare();
-    if (calPending > 0) {
+    if (calPending > 0 && !tareLeft) {
         calGrams = calPending;
         calPending = 0;
         calSum = 0;
-        calLeft = fastRate() ? 40 : 10;
+        calMin = LONG_MAX;
+        calMax = LONG_MIN;
+        calN = calLeft = fastRate() ? 40 : 10;
+        cal = CAL_RUNNING;
     }
     if (!hx711.is_ready()) return false;
 
@@ -60,6 +64,10 @@ bool Scale::update() {
     uint32_t now = millis();
     if (lastSampleMs) {
         float dt = now - lastSampleMs;
+        if (intervalMs > 0 && dt > max(2.5f * intervalMs, 60.0f)) {
+            gapCount++;
+            lastGap = (uint32_t)dt;
+        }
         if (dt < 500) intervalMs += (dt - intervalMs) * 0.1f;
     }
     lastSampleMs = now;
@@ -68,6 +76,7 @@ bool Scale::update() {
     if (tareLeft > 0) stepTare(raw);
     if (calLeft > 0) stepCalibration(raw);
     float g = toGrams(raw);
+    lastGrams = g;
     // Second difference: steady flow cancels, and white noise of rms s gives 6 s^2.
     float d2 = g - 2 * prevG[0] + prevG[1];
     if (fabsf(d2) < 2.0f) {
@@ -102,7 +111,15 @@ void Scale::nudgeZero(float grams) {
 }
 
 void Scale::calibrate(float knownGrams) {
-    if (isConnected && knownGrams > 0) calPending = knownGrams;
+    if (!isConnected) cal = CAL_NO_SENSOR;
+    else if (!(knownGrams >= 1.0f && knownGrams <= 2000.0f)) cal = CAL_BAD_WEIGHT;
+    else calPending = knownGrams;
+}
+
+void Scale::cancelCalibration() {
+    if (calLeft > 0 || calPending > 0) cal = CAL_CANCELLED;
+    calLeft = 0;
+    calPending = 0;
 }
 
 // Zero on the current reading straight away, then refine over ~0.5 s if nothing is moving.
@@ -111,7 +128,7 @@ void Scale::startTare() {
     float w = currentWeight;
     offset += (double)w * calibrationFactor;
     shiftReadings(-w);
-    tareLeft = fastRate() ? 32 : 5;
+    tareN = tareLeft = fastRate() ? 32 : 5;
     tareSum = 0;
     tareMin = LONG_MAX;
     tareMax = LONG_MIN;
@@ -122,26 +139,35 @@ void Scale::stepTare(long raw) {
     tareMin = min(tareMin, raw);
     tareMax = max(tareMax, raw);
     if (--tareLeft > 0) return;
-    int n = fastRate() ? 32 : 5;
     if ((tareMax - tareMin) / fabsf(calibrationFactor) < 0.08f) {
-        double refined = tareSum / n;
+        double refined = tareSum / tareN;
         float correction = (float)((refined - offset) / calibrationFactor);
         offset = refined;
         shiftReadings(-correction);
     }
 }
 
+// The weight must hold still while it is read and give a factor a real load cell could have.
 void Scale::stepCalibration(long raw) {
     calSum += raw;
+    calMin = min(calMin, raw);
+    calMax = max(calMax, raw);
     if (--calLeft > 0) return;
-    int n = fastRate() ? 40 : 10;
-    float factor = (float)((calSum / n - offset) / calGrams);
-    if (fabsf(factor) > 1.0f) {
-        set_scale(factor);
-        initializeSamples(toGrams(raw));
-        currentWeight = toGrams(raw);
-        Serial.printf("Calibrated: factor %.3f\n", factor);
+    double counts = calSum / calN - offset;
+    float factor = (float)(counts / calGrams);
+    if (!isfinite(factor) || fabsf(factor) < 50.0f || fabsf(factor) > 1e6f) {
+        cal = CAL_BAD_WEIGHT;
+        return;
     }
+    if ((calMax - calMin) / fabsf(factor) > 0.2f + 0.002f * calGrams) {
+        cal = CAL_UNSTEADY;
+        return;
+    }
+    set_scale(factor);
+    initializeSamples(toGrams(raw));
+    currentWeight = toGrams(raw);
+    cal = CAL_DONE;
+    Serial.printf("Calibrated: factor %.3f\n", factor);
 }
 
 void Scale::shiftReadings(float grams) {
@@ -214,7 +240,8 @@ void Scale::saveCalibration() {
 
 void Scale::loadCalibration() {
     preferences.begin("scale", true);
-    calibrationFactor = preferences.getFloat("calib", calibrationFactor);
+    float saved = preferences.getFloat("calib", calibrationFactor);
+    if (isfinite(saved) && fabsf(saved) > 1.0f) calibrationFactor = saved;
     preferences.end();
 }
 
@@ -267,10 +294,13 @@ void Scale::saveFilterSettings() {
 }
 
 void Scale::loadFilterSettings() {
-    brewingThreshold = preferences.getFloat("brew_thresh", 0.15f);
-    stabilityTimeout = preferences.getULong("stab_timeout", 2000);
-    medianSamples = preferences.getInt("median_samples", 3);
-    averageSamples = preferences.getInt("avg_samples", 2);
+    float t = preferences.getFloat("brew_thresh", 0.15f);
+    unsigned long st = preferences.getULong("stab_timeout", 2000);
+    int m = preferences.getInt("median_samples", 3), a = preferences.getInt("avg_samples", 2);
+    brewingThreshold = t >= 0.05f && t <= 1.0f ? t : 0.15f;
+    stabilityTimeout = st >= 500 && st <= 10000 ? st : 2000;
+    medianSamples = m >= 1 && m <= 10 ? m : 3;
+    averageSamples = a >= 1 && a <= 10 ? a : 2;
 }
 
 void Scale::setFlowRatePtr(FlowRate* p) {

@@ -25,14 +25,21 @@ public:
         return (uint32_t)(intervalMs * (2.0f + (n - 1) * 0.5f));
     }
 
-    // Tare and calibration run over the next readings instead of blocking.
-    // Both may be requested from any task; the work happens in update().
+    float rawGrams() const { return lastGrams; }  // the latest reading before any filtering
+    uint32_t gaps() const { return gapCount; }     // readings that came late enough to have missed some
+    uint32_t lastGapMs() const { return lastGap; }
+    bool sensorOk() const { return isConnected && lastSampleMs && millis() - lastSampleMs < 1000; }
+
+    // Tare and calibration run over the next readings instead of blocking. Main loop only.
+    enum CalState : uint8_t { CAL_NONE, CAL_RUNNING, CAL_DONE, CAL_UNSTEADY, CAL_BAD_WEIGHT, CAL_CANCELLED, CAL_NO_SENSOR };
     void tare();
     void nudgeZero(float grams);  // move the zero by a hair, for drift
     void tare(uint8_t) { tare(); }
     bool isTaring() const { return tareLeft > 0 || tarePending; }
     void calibrate(float knownGrams);
     bool isCalibrating() const { return calLeft > 0 || calPending > 0; }
+    void cancelCalibration();
+    uint8_t calState() const { return cal; }
 
     void set_scale(float factor);
     long getRawValue();
@@ -87,14 +94,19 @@ private:
     int medianSamples = 3;
     int averageSamples = 2;
 
-    volatile bool tarePending = false;
-    int tareLeft = 0;
+    float lastGrams = 0;
+    uint32_t gapCount = 0, lastGap = 0;
+
+    bool tarePending = false;
+    int tareLeft = 0, tareN = 0;
     double tareSum = 0;
     long tareMin = 0, tareMax = 0;
-    volatile float calPending = 0;
+    float calPending = 0;
     float calGrams = 0;
-    int calLeft = 0;
+    int calLeft = 0, calN = 0;
     double calSum = 0;
+    long calMin = 0, calMax = 0;
+    uint8_t cal = CAL_NONE;
 
     float toGrams(long raw) const { return (float)((raw - offset) / calibrationFactor); }
     void filter(float grams, uint32_t now);
