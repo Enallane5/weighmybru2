@@ -6,6 +6,7 @@ The firmware in `src/` compiled for a PC against a model of the scale, the machi
     python sim/simtest.py --holdout     on seeds nothing was tuned on
     python sim/metrics_check.py         shot measurements against the true pour
     node sim/metrics_test.js            shot measurements on hand-built shots
+    node sim/dialin_test.js             shot comparison, grinder model, taste advice, scale checks
     python sim/replay.py trace.bin      a recording from a real scale, through the firmware
     python sim/live.py                  the virtual bench in a browser
 
