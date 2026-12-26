@@ -10,7 +10,7 @@
 </head>
 <body>
 <header class="bar">
-  <a class="brand" href="/">‹ WeighMyBru</a>
+  <a class="brand" href="/">WeighMyBru</a>
   <span id="weightNow" class="muted"></span>
 </header>
 <main>
@@ -20,7 +20,7 @@
   <form id="brewForm">
     <label class="check"><input type="checkbox" name="auto_start">Start the timer on the first drops</label>
     <label class="check"><input type="checkbox" name="pump_start">Start the timer when the pump starts shaking the counter</label>
-    <label>Shaking that means the pump is on (mg, see Jitter under Scale) <input name="pump_level" type="number" step="1" min="2" max="1000"></label>
+    <label>Shaking that means the pump is on (mg; Checks can tune it) <input name="pump_level" type="number" step="1" min="2" max="1000"></label>
     <label class="check"><input type="checkbox" name="auto_tare">Tare by itself when a cup goes on the empty scale</label>
     <label class="check"><input type="checkbox" name="zero_track">Keep the empty scale at zero (corrects slow drift)</label>
     <label class="check"><input type="checkbox" id="sound">Beep and buzz on this phone at Stop now</label>
@@ -298,6 +298,7 @@ $('device').ontoggle= () => $('device').open && get('/api/device/info').then(d =
 });
 $('reset').onclick = () => confirm('Reset all settings and restart?') && api('/api/reset-nvs', {confirm: 'yes'}).then(done(), fail);
 
+tabs('Settings');
 if (location.hash) { const el = $(location.hash.slice(1)); if (el) { el.open = true; el.ontoggle?.(); el.scrollIntoView(); } }
 </script>
 </body>

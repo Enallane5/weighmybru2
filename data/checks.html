@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#151311">
+<title>WeighMyBru checks</title>
+<link rel="icon" href="/favicon.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/">WeighMyBru</a>
+  <span id="live" class="muted"></span>
+</header>
+<main>
+  <p class="muted" style="font-size:13px">These checks report what the scale saw. A weight-only scale cannot measure pressure, temperature or extraction, and the limits here are first guesses until real shots have been measured.</p>
+
+  <details id="shotsBox" open>
+    <summary>Unusual shots</summary>
+    <div id="recent"></div>
+    <details style="background:none;padding:8px 0"><summary>Limits</summary><form id="limits" class="grid2"></form>
+      <div class="row"><button class="btn" id="saveLimits">Save limits</button><button class="btn" id="resetLimits">Back to first guesses</button></div></details>
+  </details>
+
+  <details id="machineBox">
+    <summary>Machine</summary>
+    <h2 style="margin-top:10px">Free flow from the group</h2>
+    <p class="muted" style="font-size:13px">No portafilter, a jug under the group, the pump on for a few seconds. The same every time, so runs can be compared; a change says the machine delivers water differently, not which part changed.</p>
+    <ol class="muted" style="font-size:14px;padding-left:20px">
+      <li>Put the empty jug on the scale: <b id="jug">–</b> <button class="btn" id="useJug">That's the jug</button></li>
+      <li>Tare, then press Start and switch the pump on.</li>
+      <li>Switch it off after <b id="ffSecs">–</b>, then press Done.</li>
+    </ol>
+    <div class="row"><button class="btn primary" id="ffStart">Start</button><button class="btn" id="ffDone" disabled>Done</button><span id="ffState" class="muted"></span></div>
+    <div id="ffResult"></div>
+    <canvas id="ffTrend" class="chart small"></canvas>
+    <h2 style="margin-top:14px">Pump start and stop, from shots</h2>
+    <p class="muted" style="font-size:13px">Only shots where the pump start or stop was marked or known. Without that, the first-drop delay and the drip after the pump cannot be told.</p>
+    <canvas id="startStop" class="chart small"></canvas>
+    <h2 style="margin-top:14px">Maintenance</h2>
+    <div id="counters" class="kv"></div>
+    <div class="row"><select id="job" style="width:auto"><option value="descale">Descale</option><option value="backflush">Backflush</option><option value="gasket">Group gasket</option><option value="screen">Shower screen</option><option value="other">Other</option></select>
+      <input id="jobDate" type="date" style="width:auto"><input id="jobNote" placeholder="Note" style="flex:1"><button class="btn" id="addJob">Add</button></div>
+    <div id="log"></div>
+  </details>
+
+  <details id="pumpBox">
+    <summary>Pump and pressure</summary>
+    <p class="muted" style="font-size:13px">The pump's nominal curve: flow against pressure. The cup flow says only how high the pressure <i>could</i> have been: the pump cannot push less water than leaves the cup. The OPV caps the pressure but does not hold it steady, and only a gauge says what it was.</p>
+    <canvas id="curve" class="chart"></canvas>
+    <div id="ceiling"></div>
+  </details>
+
+  <details id="resBox">
+    <summary>Puck resistance index</summary>
+    <p class="muted" style="font-size:13px">From flow alone, as if the pressure stayed the same: 1/Q treats the puck like a porous bed, 1/Q² like a narrow opening. Neither describes a changing puck, they are not interchangeable, and they only compare shots made on the same machine with the same pump setup. No value where the flow is under 0.3 g/s.</p>
+    <div class="row"><select id="resShot" style="flex:1"></select><span class="seg" id="resF"><button data-f="inverse" class="on">1/Q</button><button data-f="square">1/Q²</button></span></div>
+    <canvas id="res" class="chart"></canvas>
+  </details>
+
+  <details id="streamBox">
+    <summary>Falling stream</summary>
+    <p class="muted" style="font-size:13px">The falling coffee presses on the cup, so the scale reads a little high while it flows. This is the ideal estimate (no splashing, no stream on the cup wall, the level not rising); nothing else on the scale uses it until real water pours confirm it.</p>
+    <div class="grid2"><label>Fall height, cm <input id="height" type="number" step="0.5" value="8"></label><label>Flow, g/s <input id="sflow" type="number" step="0.1" value="2"></label></div>
+    <p id="impact"></p>
+  </details>
+
+  <details id="scaleBox">
+    <summary>Scale</summary>
+    <h2 style="margin-top:10px">Noise, drift and reading rate</h2>
+    <p class="muted" style="font-size:13px">Leave the scale alone for the whole recording. To see how fast it settles, put a weight on halfway through.</p>
+    <div class="row"><label>Seconds <input id="nSecs" type="number" min="10" max="120" value="30" style="width:5em"></label><button class="btn primary" id="noise">Record</button><span id="nState" class="muted"></span></div>
+    <div id="nResult"></div>
+    <canvas id="rawFilt" class="chart small" hidden></canvas>
+    <table class="m" id="nHist"></table>
+    <h2 style="margin-top:14px">Known weights</h2>
+    <p class="muted" style="font-size:13px">Several weights, some more than once, read loading up and loading down: shows calibration error, straightness, repeatability and hysteresis.</p>
+    <div class="row"><input id="known" type="number" step="0.01" placeholder="Known g" style="width:7em"><select id="dir" style="width:auto"><option value="up">loading up</option><option value="down">loading down</option></select><button class="btn" id="read">Read the scale</button></div>
+    <div id="wResult"></div>
+  </details>
+
+  <details id="vibBox">
+    <summary>Pump vibration start</summary>
+    <p class="muted" style="font-size:13px">Tunes the setting that starts the timer when the pump shakes the counter. Record a few stretches of each kind, then tune; check on a fresh recording before relying on it. If the pump cannot be told apart, the setting stays off; the first-drop start and the buttons always work.</p>
+    <div class="row"><button class="btn primary" id="vStart">Start a recording</button><button class="btn" id="vStop" disabled>Finish</button><select id="vUse" style="width:auto"><option value="fit">for tuning</option><option value="check">for checking</option></select></div>
+    <div class="row" id="vLabels">
+      <button class="btn" data-k="idle" disabled>Still, 10 s</button>
+      <button class="btn" data-k="knock" disabled>Knock or move the cup</button>
+      <button class="btn" data-k="pump" disabled>Pump on</button>
+      <button class="btn" data-k="off" disabled>Pump off, 6 s</button>
+    </div>
+    <p id="vState" class="muted"></p>
+    <div id="vRecs"></div>
+    <div class="row"><button class="btn" id="vTune">Tune</button><button class="btn" id="vCheck">Check</button><button class="btn primary" id="vApply" hidden>Use this level</button></div>
+    <div id="vResult"></div>
+    <canvas id="vDist" class="chart small" hidden></canvas>
+  </details>
+</main>
+
+<script src="/app.js"></script>
+<script src="/chart.js"></script>
+<script src="/metrics.js"></script>
+<script src="/companion.js"></script>
+<script src="/dialin.js"></script>
+<script src="/diagnostics.js"></script>
+<script src="/physics.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const C = Chart.C, num = v => typeof v === 'number' && isFinite(v), D = () => Companion.data;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let live = {}, shots = [], ids = [];
+const machine = () => Companion.find('machines', shots[0] && shots[0].note.machine) || D().machines[0] || {};
+const save = () => Companion.save(ids).then(() => toast('Saved'), e => toast('Not saved on the scale: ' + e));
+
+stream({live(d) { live = d; $('live').textContent = d.overload ? 'over 500 g' : fixed(d.weight, 1, ' g'); onLive(d); }});
+
+Companion.load().then(async () => {
+  const r = await Companion.ids();
+  ids = [...r.live, ...r.old];
+  for (const id of ids.slice(0, 30)) { try { const a = await Companion.analysed(id, r.list.find(s => s.id === id)); if (a) shots.push(a); } catch (_) {} }
+  renderShots(); renderMachine(); renderPump(); renderRes(); renderImpact(); renderScaleHist(); renderVib();
+});
+
+// Unusual shots.
+const LIMIT_NAMES = {fastStart: 'Fast start under, s', slowStart: 'Slow start over, s', startGap: 'Start off the reference by, s', chokeFlow: 'Choked under, g/s',
+  gushFlow: 'Gusher over, g/s', gushFinish: 'Gusher: target before, s', pause: 'Pause: flow under, g/s', pauseSeconds: 'Pause lasting, s', lateRise: 'Late rise over, g/s²', shapeScore: 'Unlike reference under, of 100'};
+function renderShots() {
+  const lim = {...Diagnostics.LIMITS, ...D().limits};
+  $('limits').innerHTML = Object.entries(LIMIT_NAMES).map(([k, n]) => `<label>${n}<input name="${k}" type="number" step="any" value="${lim[k]}"></label>`).join('');
+  const ref = shots.find(s => s.id === +localStorage.wmbRef);
+  $('recent').innerHTML = shots.slice(0, 10).map(a => {
+    const zero = a.m.basis === 'pump start' ? a.info.pump_on : 0;
+    const flow = Metrics.flowSeries(a.csv.t, a.csv.w).map((q, i) => ({t: a.csv.t[i] - zero, q}));
+    const f = Diagnostics.anomalies(a.m, {flow, ref: ref && ref !== a ? ref.m : null, sim: ref && ref !== a ? Dialin.similarity(a, ref) : null, limits: D().limits});
+    return `<div class="shot"><b>#${a.id}</b> ${fixed(a.m.yield, 1, ' g')} in ${fixed(a.m.seconds, 0, ' s')}${f.length ? f.map(x => `<p class="flag">${esc(x.kind)}: ${esc(x.text)}</p>`).join('') : ' <span class="muted">nothing unusual</span>'}</div>`;
+  }).join('') || '<p class="muted">No shots yet.</p>';
+}
+$('saveLimits').onclick = () => {
+  D().limits = Object.fromEntries([...$('limits').elements].filter(e => e.name).map(e => [e.name, +e.value]));
+  save(); renderShots();
+};
+$('resetLimits').onclick = () => { D().limits = {}; save(); renderShots(); };
+
+// Free flow.
+let jugG = null, ff = null;
+function plan() { return jugG === null ? null : Diagnostics.freeFlowPlan({cupG: jugG, expectFlow: (machine().freeFlow || 8), seconds: 10}); }
+function renderMachine() {
+  const p = plan();
+  $('ffSecs').textContent = p ? (p.ok ? p.seconds + ' s' : 'the jug is too heavy for the scale') : 'weigh the jug first';
+  const tests = (D().tests || []).filter(t => t.kind === 'freeflow' && t.machine === machine().id);
+  const tr = Diagnostics.trend(tests, 'flow');
+  Chart.draw($('ffTrend'), {title: 'Free flow, run by run', x: {label: 'run', zero: false}, y: {label: 'g/s'}, series: [{name: 'flow', dots: true, color: C.flow, unit: ' g/s', pts: tests.map((t, i) => [i + 1, t.flow])}]});
+  if (tr) $('ffResult').innerHTML = `<p>Last run ${tr.last} g/s against ${tr.before} g/s before (${tr.change > 0 ? '+' : ''}${tr.change}%). ${Math.abs(tr.change) > 10 ? 'A change worth a second run: if it repeats, the water delivery has changed (pump, OPV, scale on the inlet, a blockage, or the water supply).' : ''}</p>`;
+  const st = shots.filter(a => a.m.pump_start !== 'none' && a.m.pump_start !== 'timer' || a.m.pump_stop !== 'none').slice(0, 20).reverse();
+  Chart.draw($('startStop'), {x: {label: 'shot', zero: false}, y: {label: 's'}, y2: {label: 'g'},
+    series: [{name: 'first drop after pump', dots: true, color: C.weight, unit: ' s', pts: st.map(a => [a.id, a.m.first_drop])},
+             {name: 'drip after pump off', dots: true, color: C.flow, axis: 'y2', unit: ' g', pts: st.map(a => [a.id, a.m.drip])}]});
+  const log = D().machines.length ? (machine().log || []) : [];
+  const cnt = Diagnostics.counters(log, shots.map(a => a.time || 0));
+  $('counters').innerHTML = [['descale', 'Since descaling'], ['backflush', 'Since backflushing'], ['gasket', 'Since the gasket'], ['screen', 'Since the screen']]
+    .map(([k, n]) => `<span>${n}</span><span>${cnt[k] ? cnt[k].shots + ' shots (' + new Date(cnt[k].since * 1000).toLocaleDateString() + ')' : 'not logged'}</span>`).join('');
+  $('log').innerHTML = log.slice(-8).reverse().map(e => `<small class="muted" style="display:block">${new Date(e.time * 1000).toLocaleDateString()} · ${e.job}${e.note ? ' · ' + esc(e.note) : ''}</small>`).join('');
+}
+$('useJug').onclick = () => { jugG = live.weight; $('jug').textContent = fixed(jugG, 0, ' g'); renderMachine(); };
+$('ffStart').onclick = () => {
+  const p = plan();
+  if (!p || !p.ok) return toast('Weigh the jug first, and use one under ' + Math.round(450) + ' g');
+  if (Math.abs(live.weight) > 1) return toast('Tare with the jug on first');
+  ff = {t0: performance.now(), t: [], w: [], seconds: p.seconds};
+  $('ffDone').disabled = false;
+  $('ffState').textContent = 'recording: switch the pump on';
+};
+function onLive(d) {
+  if (ff) {
+    ff.t.push((performance.now() - ff.t0) / 1000);
+    ff.w.push(d.weight);
+    const room = 450 - jugG - d.weight;
+    $('ffState').textContent = room < 40 ? 'Switch the pump off now' : `${fixed(d.weight, 0, ' g')} · ${fixed((performance.now() - ff.t0) / 1000, 0, ' s')}`;
+  }
+  if (vib && vib.until && performance.now() > vib.until) endLabel();
+}
+$('ffDone').onclick = () => {
+  const r = ff;
+  ff = null;
+  $('ffDone').disabled = true;
+  // From the first water to where the jug stopped filling.
+  const on = r.w.findIndex(g => g > 2), top = Math.max(...r.w), off = r.w.findIndex(g => g >= top - 1);
+  const res = on < 0 ? null : Diagnostics.steadyFlow(r.t, r.w, {from: r.t[on], to: r.t[Math.max(on, off)]});
+  if (!res) { $('ffState').textContent = 'Not enough flow to measure; try again with the pump on longer.'; return; }
+  (D().tests = D().tests || []).push({kind: 'freeflow', machine: machine().id, time: Math.floor(Date.now() / 1000), flow: res.flow, cv: res.cv, seconds: res.seconds, jugG,
+    procedure: `no portafilter, pump on about ${r.seconds} s into a ${Math.round(jugG)} g jug, flow from the steady part`});
+  const m = machine();
+  if (m.id) m.freeFlow = res.flow;
+  $('ffState').textContent = `${res.flow} g/s, varying ${res.cv !== null ? Math.round(res.cv * 100) + '%' : '–'} second to second`;
+  save(); renderMachine();
+};
+$('jobDate').valueAsDate = new Date();
+$('addJob').onclick = () => {
+  const m = machine();
+  if (!m.id) return toast('Add a machine on the Dial-in page first');
+  (m.log = m.log || []).push({job: $('job').value, time: Math.floor(($('jobDate').valueAsNumber || Date.now()) / 1000), note: $('jobNote').value.trim()});
+  $('jobNote').value = '';
+  save(); renderMachine();
+};
+
+// Pump curve and the ceiling a shot's flow sets.
+function renderPump() {
+  const m = machine(), curve = m.curve || Physics.ULKA_E5, a = shots[0];
+  const loose = curve.map(([b, f]) => [b, f * 1.15]);
+  const flow = a ? (a.m.plateau_flow ?? a.m.median_flow) : null, water = num(flow) ? flow * 0.88 * 60 : null;
+  const cap = Physics.pressureCeiling(flow, {curve});
+  const lines = water ? [{y: water, label: `last shot: ${flow} g/s ≈ ${Math.round(water)} mL/min of water`, color: C.weight}] : [];
+  if (num(m.opv)) lines.push({y: Physics.flowAt(curve, m.opv), label: `pump flow at the ${m.opv} bar OPV setting`, color: C.ref, dash: [2, 4]});
+  Chart.draw($('curve'), {x: {label: 'bar', name: 'pressure', unit: ' bar', min: 0, max: 15}, y: {label: 'mL/min'},
+    series: [{name: 'nominal pump curve', color: C.flow, pts: curve, unit: ' mL/min', decimals: 0}, {name: '15% stronger pump', color: C.flow, dash: [4, 4], width: 1, pts: loose, unit: ' mL/min', decimals: 0}],
+    lines, marks: num(cap) ? [{x: cap, label: 'ceiling', color: C.weight}] : []});
+  const w = a ? Physics.highFlowWarning(a.m, m) : null;
+  $('ceiling').innerHTML = num(cap) ? `<p>For the last shot the pressure at the puck could not have been above about <b>${cap} bar</b>, even with a pump 15% stronger than nominal. It could have been anywhere below that.</p>${w ? `<p class="flag">${esc(w.text)}</p>` : ''}` : '<p class="muted">No shot to compare yet.</p>';
+}
+
+// Resistance index.
+let resF = 'inverse';
+function renderRes() {
+  $('resShot').innerHTML = shots.slice(0, 15).map(a => `<option value="${a.id}">#${a.id} · ${fixed(a.m.yield, 1, ' g')} in ${fixed(a.m.seconds, 0, ' s')}</option>`).join('');
+  drawRes();
+}
+function drawRes() {
+  const a = shots.find(s => s.id === +$('resShot').value);
+  if (!a || !num(a.m.first_drop ?? a.info.drop)) return Chart.draw($('res'), {series: []});
+  const zero = a.m.basis === 'pump start' ? a.info.pump_on : 0, t = a.csv.t.map(s => s - zero), q = Metrics.flowSeries(a.csv.t, a.csv.w);
+  const drop = num(a.m.first_drop) ? a.m.first_drop : a.info.drop - zero;
+  const end = num(a.info.pump_off) && a.info.pump_off_src > 0 ? a.info.pump_off - zero : num(a.info.flow_end) ? a.info.flow_end - zero : t[t.length - 1];
+  const skip = a.m.events.filter(e => e.type === 13).map(e => [e.at - 1, e.at + 2]);
+  const r = Physics.resistance(t, q, {from: drop, to: end, formula: resF, skip});
+  Chart.draw($('res'), {x: {label: 's from ' + a.m.basis, name: 'time', unit: ' s'}, y: {label: resF === 'inverse' ? '1/Q, 1 = this shot\'s median' : '1/Q², 1 = this shot\'s median'},
+    series: [{name: resF === 'inverse' ? '1/Q' : '1/Q²', color: C.weight, pts: r.points.map(p => [p.t, p.r]), decimals: 2}], marks: [{x: drop, label: 'first drop'}], lines: [{y: 1, color: C.ref}]});
+}
+$('resShot').onchange = drawRes;
+document.querySelectorAll('#resF button').forEach(b => b.onclick = () => { resF = b.dataset.f; document.querySelectorAll('#resF button').forEach(x => x.classList.toggle('on', x === b)); drawRes(); });
+
+function renderImpact() {
+  const e = Physics.impact(+$('sflow').value, +$('height').value);
+  $('impact').innerHTML = e ? `About <b>${e.grams} g</b> extra on the scale while it flows (impact speed ${e.speed} m/s), gone the moment the flow stops. An upper estimate.` : '';
+}
+$('height').oninput = $('sflow').oninput = renderImpact;
+
+// Scale noise from a sensor recording.
+async function record(seconds, label) {
+  await api('/api/trace', {seconds, now: 1});
+  for (let i = 0; i < seconds * 2 + 20; i++) {
+    await sleep(500);
+    const s = await get('/api/trace');
+    label(s);
+    if (s.state === 'off') break;
+  }
+  const buf = await fetch('/api/trace/file').then(r => r.ok ? r.arrayBuffer() : Promise.reject('no recording saved'));
+  return Diagnostics.parseTrace(buf);
+}
+$('noise').onclick = async () => {
+  const secs = Math.max(10, Math.min(120, +$('nSecs').value || 30));
+  $('noise').disabled = true;
+  try {
+    const tr = await record(secs, s => $('nState').textContent = s.state === 'recording' ? `recording, ${s.samples} readings` : s.state);
+    const r = Diagnostics.scaleReport(tr), st = Diagnostics.stepResponse(tr);
+    $('nState').textContent = '';
+    if (!r) throw 'too few readings';
+    $('nResult').innerHTML = `<table class="m">${[['Reading rate', r.rate + ' a second'], ['Late readings', r.gaps + (tr.header.lost ? `, ${tr.header.lost} lost` : '')],
+      ['Noise before the filter', fixed(r.noise_raw * 1000, 1, ' mg')], ['Noise as shown', fixed(r.noise * 1000, 1, ' mg')], ['Jitter reading', fixed(r.jitter * 1000, 1, ' mg')],
+      ['Drift', fixed(r.drift_per_min * 1000, 0, ' mg a minute')], ...(st ? [['Weight put on', fixed(st.step, 1, ' g')], ['Settled within 0.05 g after', fixed(st.settle_ms, 0, ' ms')], ['Filter behind the raw reading by', fixed(st.lag_ms, 0, ' ms')]] : [])]
+      .map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
+    const t0 = tr.samples[0].ms;
+    $('rawFilt').hidden = false;
+    Chart.draw($('rawFilt'), {x: {label: 's', name: 'time', unit: ' s'}, y: {label: 'g', zero: false},
+      series: [{name: 'raw', color: '#8a7f72', width: 1, pts: tr.samples.map(p => [(p.ms - t0) / 1000, (p.raw - tr.header.offset) / tr.header.cal]), decimals: 3},
+               {name: 'shown', color: C.weight, pts: tr.samples.map(p => [(p.ms - t0) / 1000, p.w]), decimals: 2}]});
+    (D().scaleTests = D().scaleTests || []).push({time: Math.floor(Date.now() / 1000), ...r, settle_ms: st && st.settle_ms});
+    D().scaleTests = D().scaleTests.slice(-12);
+    save(); renderScaleHist();
+  } catch (e) { $('nState').textContent = 'Failed: ' + e; } finally { $('noise').disabled = false; }
+};
+function renderScaleHist() {
+  const t = D().scaleTests || [];
+  $('nHist').innerHTML = t.length ? '<tr><td>Earlier</td><td>rate · noise · drift</td></tr>' + t.slice().reverse().map(r => `<tr><td>${new Date(r.time * 1000).toLocaleDateString()}</td><td>${r.rate}/s · ${fixed(r.noise_raw * 1000, 1)} mg · ${fixed(r.drift_per_min * 1000, 0)} mg/min</td></tr>`).join('') : '';
+  renderWeights();
+}
+$('read').onclick = () => {
+  const known = parseFloat($('known').value);
+  if (!num(known)) return toast('Enter the known weight');
+  (D().calChecks = D().calChecks || []).push({known, shown: live.weight, up: $('dir').value === 'up', time: Math.floor(Date.now() / 1000)});
+  save(); renderWeights();
+};
+function renderWeights() {
+  const rd = D().calChecks || [], r = Diagnostics.weights(rd);
+  $('wResult').innerHTML = rd.length ? `<p class="muted" style="font-size:13px">${rd.length} readings · <button class="btn" id="clearW">Clear</button></p>` + (r ? `<table class="m">${[
+    ['Worst error', fixed(r.worst_error, 2, ' g')], ['Calibration off by', fixed(r.gain_error_pct, 3, '%')], ['Straightness', r.linearity_pct_fs !== null ? fixed(r.linearity_pct_fs, 3, '% of 500 g') : 'needs two weights'],
+    ['Repeatability', r.repeatability !== null ? fixed(r.repeatability * 1000, 0, ' mg') : 'read one weight 3 times'], ['Hysteresis', r.hysteresis !== null ? fixed(r.hysteresis * 1000, 0, ' mg') : 'read a weight up and down']]
+    .map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>` : '') : '';
+  const c = $('clearW');
+  if (c) c.onclick = () => { D().calChecks = []; save(); renderWeights(); };
+}
+
+// Vibration calibration: recordings with stretches marked by the buttons, in the scale's own clock.
+let vib = null, recs = [], tuned = null;
+function renderVib() {
+  $('vRecs').innerHTML = recs.map((r, i) => `<small class="muted" style="display:block">Recording ${i + 1} (${r.use === 'fit' ? 'tuning' : 'checking'}): ${r.labels.map(l => l.kind).join(', ') || 'nothing marked'} · ${r.trace.header.sps.toFixed(0)}/s</small>`).join('');
+  document.querySelectorAll('#vLabels button').forEach(b => b.disabled = !vib || (vib.open && vib.open.kind !== b.dataset.k));
+}
+async function scaleMs() { const s = await get('/api/trace'); return s.ms - s.first; }
+$('vStart').onclick = async () => {
+  try { await api('/api/trace', {seconds: 150, now: 1}); } catch (e) { return toast('Could not start: ' + e); }
+  vib = {labels: [], open: null, use: $('vUse').value};
+  $('vStart').disabled = true; $('vStop').disabled = false;
+  $('vState').textContent = 'Recording. Mark each stretch with its button.';
+  renderVib();
+};
+document.querySelectorAll('#vLabels button').forEach(b => b.onclick = async () => {
+  if (!vib) return;
+  const k = b.dataset.k;
+  if (vib.open) return endLabel();
+  vib.open = {kind: k, from: await scaleMs()};
+  b.textContent = {idle: 'Still… (10 s)', knock: 'Done knocking', pump: 'First drops', off: 'Off… (6 s)'}[k];
+  if (k === 'idle' || k === 'off') vib.until = performance.now() + (k === 'idle' ? 10000 : 6000);
+  renderVib();
+});
+async function endLabel() {
+  if (!vib || !vib.open) return;
+  const l = vib.open;
+  vib.open = null; vib.until = 0;
+  l.to = await scaleMs();
+  vib.labels.push(l);
+  const b = document.querySelector(`#vLabels button[data-k="${l.kind}"]`);
+  b.textContent = {idle: 'Still, 10 s', knock: 'Knock or move the cup', pump: 'Pump on', off: 'Pump off, 6 s'}[l.kind];
+  $('vState').textContent = `Marked ${l.kind}, ${((l.to - l.from) / 1000).toFixed(1)} s.`;
+  renderVib();
+}
+$('vStop').onclick = async () => {
+  if (vib.open) await endLabel();
+  await api('/api/trace', null, 'DELETE').catch(() => {});
+  $('vState').textContent = 'Saving…';
+  let buf = null;
+  for (let i = 0; i < 10 && !buf; i++) { await sleep(500); buf = await fetch('/api/trace/file').then(r => r.ok ? r.arrayBuffer() : null); }
+  if (buf) recs.push({trace: Diagnostics.parseTrace(buf), labels: vib.labels, use: vib.use});
+  $('vState').textContent = buf ? '' : 'The recording was not saved.';
+  vib = null;
+  $('vStart').disabled = false; $('vStop').disabled = true;
+  renderVib();
+};
+$('vTune').onclick = () => {
+  const fit = recs.filter(r => r.use === 'fit');
+  if (!fit.length) return toast('Make a recording for tuning first');
+  tuned = Physics.calibrate(fit);
+  const sp = tuned.spread;
+  $('vResult').innerHTML = `<table class="m"><tr><td>Shake</td><td>middle (5-95%)</td></tr>${Object.entries(sp).map(([k, v]) => `<tr><td>${k}</td><td>${fixed(v.p50 * 1000, 1)} mg (${fixed(v.p5 * 1000, 1)}-${fixed(v.p95 * 1000, 1)})</td></tr>`).join('')}</table>
+    <p>${tuned.separable ? `Works from ${fixed(tuned.lo * 1000, 1)} to ${fixed(tuned.hi * 1000, 1)} mg at ${Math.round(tuned.rate)} readings a second; the middle is <b>${fixed(tuned.level * 1000, 1)} mg</b>. ${esc(tuned.text)}` : esc(tuned.text)}</p>`;
+  $('vApply').hidden = !tuned.separable;
+  const series = Object.keys(sp).map((k, i) => {
+    const v = [];
+    for (const r of fit) { const s = Physics.shakeSeries(r.trace.samples, r.trace.header.cal, r.trace.header.offset, 1, r.trace.header.sps); for (const l of r.labels.filter(l => l.kind === k)) v.push(...s.filter(p => p.ms > l.from + 700 && p.ms < l.to - 700).map(p => p.shake * 1000)); }
+    const b = Chart.bins(v, 2), n = v.length || 1;
+    return {name: k, color: C.series[i], pts: b.map(([x0, x1, c]) => [(x0 + x1) / 2, c / n]), unit: '', decimals: 2};
+  });
+  $('vDist').hidden = false;
+  Chart.draw($('vDist'), {title: 'How the shake spreads in each kind of stretch', x: {label: 'shake, mg', name: 'mg'}, y: {label: 'share'}, series,
+    marks: tuned.separable ? [{x: tuned.level * 1000, label: 'level', color: C.ok}] : []});
+};
+$('vCheck').onclick = () => {
+  const chk = recs.filter(r => r.use === 'check');
+  if (!tuned || !tuned.separable) return toast('Tune first');
+  if (!chk.length) return toast('Make a recording for checking: it must not be one used for tuning');
+  const v = Physics.validate(chk, tuned.level);
+  $('vResult').insertAdjacentHTML('beforeend', `<p>On the checking recordings: ${v.missed} of ${v.pumps} pump runs missed, ${v.false_per_min ?? '–'} false starts a minute${v.start_error_ms ? `, started ${(v.start_error_ms.median / 1000).toFixed(1)} s after the pump (worst ${(v.start_error_ms.worst / 1000).toFixed(1)} s)` : ''}.</p>`);
+};
+$('vApply').onclick = () => api('/api/brew', {pump_level: Math.round(tuned.level * 1000)}).then(() => toast('Level saved. Turn the vibration start on in Settings to use it.'), e => toast('Failed: ' + e));
+
+tabs('Checks');
+</script>
+</body>
+</html>

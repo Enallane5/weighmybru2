@@ -22,7 +22,7 @@ This scale was designed to be used in conjunction with GaggiMate, but can also b
 
 ## This version
 
-This is a modified version of WeighMyBru by 031devstudios, tuned for using the scale on its own for espresso. It reads every HX711 sample, starts and stops the shot timer by itself, tares a cup when you set it down, saves your dose and shows the ratio, cues you when to stop (with a beep on your phone), shows 0.01 g when the reading is steady, and keeps a shot history with graphs and notes that you can download as CSV. The web page is a single brewing screen plus settings and works without internet. GaggiMate and StopMyBru work as before.
+This is a modified version of WeighMyBru by 031devstudios, tuned for using the scale on its own for espresso. It reads every HX711 sample, starts and stops the shot timer by itself, tares a cup when you set it down, saves your dose and shows the ratio, cues you when to stop (with a beep on your phone), shows 0.01 g when the reading is steady, and keeps a shot history with graphs and notes. Besides the brewing screen, the web page has a history to search and compare shots, a dial-in page that keeps your recipes and turns how a shot tasted into one change to try, and checks for the machine and the scale. It works without internet, and the limits it uses to flag a shot are first guesses until tried on real shots. GaggiMate and StopMyBru work as before.
 
 The web installer on weighmybru.com installs the original firmware, not this one. Build and flash this version with PlatformIO as below. `sim/` holds a PC simulator of the scale: `python sim/simtest.py` runs the tests and `python sim/live.py` gives you a virtual scale in the browser. Serial debug messages are left out of the build; add `-DWMB_DEBUG` to `build_src_flags` in `platformio.ini` to get them back.
 
@@ -42,7 +42,9 @@ The documentation, build video guide, flashing software etc. can be found on the
 - Real-time flowrate display
 - Automatic shot timer, time to first drop when started by hand
 - Dose, ratio and target yield, with a stop cue that learns your drip
-- Shot history with CSV export
+- Shot history with notes, favourites, side-by-side comparison and CSV/JSON export
+- Recipes, coffees, grinder and machine kept on the scale; grind suggestions from your own shots
+- Machine and scale checks: free flow, noise, drift, known weights, pump-vibration start tuning
 - Firmware and web page updates over WiFi
 - Adjustable decimal point readings
 - Different modes for to cater for espresso and pour-overs
