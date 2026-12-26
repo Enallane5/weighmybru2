@@ -39,6 +39,8 @@ public:
     bool remove(const char* path);
     bool remove(const String& p) { return remove(p.c_str()); }
     bool mkdir(const char* path);
+    bool rename(const char* from, const char* to);
+    bool rename(const String& a, const String& b) { return rename(a.c_str(), b.c_str()); }
     size_t totalBytes() { return 960 * 1024; }
     size_t usedBytes() { return 400 * 1024; }
 };

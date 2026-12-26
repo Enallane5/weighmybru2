@@ -264,6 +264,11 @@ File FS::open(const char* path, const char* mode, bool) {
 }
 bool FS::exists(const char* p) { return std::filesystem::exists(hostPath(p)); }
 bool FS::remove(const char* p) { return std::filesystem::remove(hostPath(p)); }
+bool FS::rename(const char* a, const char* b) {
+    std::error_code ec;
+    std::filesystem::rename(hostPath(a), hostPath(b), ec);
+    return !ec;
+}
 bool FS::mkdir(const char* p) { std::filesystem::create_directories(hostPath(p)); return true; }
 File File::openNextFile() {
     if (!_dir) return File();

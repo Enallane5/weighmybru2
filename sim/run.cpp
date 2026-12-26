@@ -1098,6 +1098,120 @@ static std::map<std::string, Test> tests() {
         r.check(bytes <= 160 * 1024, "history uses too much flash");
     };
 
+    // Shot files carry a checksum, keep missing readings blank, survive a cut-off save and still read
+    // the first layout.
+    T["history_file"] = [](Result& r) {
+        namespace fsys = std::filesystem;
+        std::string root = getenv("SIM_FS") ? getenv("SIM_FS") : "sim_fs";
+        auto crc32 = [](const std::vector<uint8_t>& b) {
+            uint32_t c = 0xFFFFFFFF;
+            for (uint8_t x : b) {
+                c ^= x;
+                for (int k = 0; k < 8; k++) c = c >> 1 ^ (0xEDB88320u & (0u - (c & 1)));
+            }
+            return ~c;
+        };
+        auto load = [&](int id) {
+            char name[32];
+            snprintf(name, sizeof name, "/shots/%05d.bin", id);
+            std::ifstream f(root + name, std::ios::binary);
+            return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), {});
+        };
+        auto u32 = [](const std::vector<uint8_t>& b, size_t at) { uint32_t v; memcpy(&v, b.data() + at, 4); return v; };
+        auto u16 = [](const std::vector<uint8_t>& b, size_t at) { uint16_t v; memcpy(&v, b.data() + at, 2); return v; };
+        boot();
+        std::mt19937 rng(11);
+        for (int i = 0; i < 3; i++) {
+            cupAndTare();
+            ShotProfile p = profile(rng);
+            W.shot = p;
+            W.machineSwitch = true;
+            tap(PAD_TIMER);
+            runUntil([]() { return W.liquid > 12; }, 40);
+            if (i == 1) {
+                W.hx711Present = false;
+                run(1.2);
+                W.hx711Present = true;
+            }
+            runUntil([]() { return W.liquid > 34; }, 40);
+            W.machineSwitch = false;
+            run(10);
+            W.cup = 0; W.liquid = 0;
+            run(2);
+        }
+        r.m["shots"] = fw_shot_count();
+        int good = 0;
+        for (int id = 1; id <= 3; id++) {
+            std::vector<uint8_t> b = load(id);
+            if (b.size() < 32 || u32(b, 0) != 0x53424D57 || u16(b, 4) != 2) continue;
+            uint32_t want = u32(b, 20);
+            memset(b.data() + 20, 0, 4);
+            good += crc32(b) == want && b.size() == u16(b, 6) + 4u * u16(b, 8);
+        }
+        r.m["files_checked"] = good;
+        int code;
+        std::string csv, list;
+        fw_web("GET", "/api/shot?id=2", "", code, csv);
+        r.m["blank_readings"] = 0;
+        {
+            std::istringstream in(csv);
+            std::string line;
+            std::getline(in, line);
+            while (std::getline(in, line)) {
+                size_t c1 = line.find(',');
+                if (c1 != std::string::npos && line.compare(c1, 2, ",,") == 0) r.m["blank_readings"]++;
+            }
+        }
+        int zeros = 0;
+        {
+            std::istringstream in(csv);
+            std::string line;
+            std::getline(in, line);
+            bool started = false;
+            while (std::getline(in, line)) {
+                double t, w;
+                if (sscanf(line.c_str(), "%lf,%lf", &t, &w) == 2) {
+                    if (w > 5 && t > 3) started = true;   // not the press on the timer pad
+                    else if (started && w == 0) zeros++;
+                }
+            }
+        }
+        r.m["zero_readings_mid_shot"] = zeros;
+
+        // Damage shot 2, leave a half-written save and put back a shot in the first layout.
+        {
+            std::vector<uint8_t> b = load(2);
+            if (b.size() > 600) b[b.size() - 7] ^= 0x5A;
+            std::ofstream(root + "/shots/00002.bin", std::ios::binary).write((const char*)b.data(), b.size());
+            std::ofstream(root + "/shots/tmp", std::ios::binary) << "half a shot";
+            std::vector<uint8_t> old(32 + 4 * 10, 0);
+            uint32_t magic = 0x53424D57, time = 1700000000, dur = 28500;
+            int32_t fd = 6200;
+            uint16_t ver = 1, n = 10;
+            int16_t dose = 180, yield = 362, target = 360, flow = 145;
+            memcpy(&old[0], &magic, 4); memcpy(&old[4], &ver, 2); memcpy(&old[6], &n, 2);
+            memcpy(&old[8], &time, 4); memcpy(&old[12], &dur, 4); memcpy(&old[16], &fd, 4);
+            memcpy(&old[20], &dose, 2); memcpy(&old[22], &yield, 2); memcpy(&old[24], &target, 2);
+            memcpy(&old[26], &flow, 2); old[28] = 1;
+            std::ofstream(root + "/shots/00004.bin", std::ios::binary).write((const char*)old.data(), old.size());
+        }
+        boot();
+        fw_web("GET", "/api/shots", "", code, list);
+        r.m["damaged_listed"] = list.find("\"id\":2,") != std::string::npos;
+        r.m["good_listed"] = list.find("\"id\":1,") != std::string::npos && list.find("\"id\":3,") != std::string::npos;
+        r.m["old_listed"] = list.find("\"id\":4,") != std::string::npos && list.find("\"yield\":36.2") != std::string::npos;
+        r.m["half_save_left"] = fsys::exists(root + "/shots/tmp");
+        std::string reply;
+        r.m["damaged_served"] = fw_web("GET", "/api/shot?id=2", "", code, reply) && code == 200;
+
+        r.check(r.m["shots"] == 3 && r.m["files_checked"] == 3, "shot files without a valid checksum");
+        r.check(r.m["blank_readings"] >= 3 && r.m["zero_readings_mid_shot"] == 0, "missing readings saved as 0 g");
+        r.check(r.m["damaged_listed"] == 0 && r.m["damaged_served"] == 0, "a damaged shot file was used");
+        r.check(r.m["good_listed"] == 1, "good shots lost beside a damaged one");
+        r.check(r.m["old_listed"] == 1, "a shot saved in the first layout no longer shows");
+        r.check(r.m["half_save_left"] == 0, "a cut-off save left behind");
+    };
+
     T["frames"] = [](Result& r) {
         boot();
         saveFrame("boot");
