@@ -179,7 +179,7 @@ void PowerManager::handleTimerControl() {
     if (now - lastTimerControlTime < 300) return;
     lastTimerControlTime = now;
     // Act from the moment the pad was touched: a tap only counts once it is released.
-    if (brew) brew->button(touchStartTime);
+    if (brew) brew->post(Command::BUTTON, Command::PAD, 0, touchStartTime);
 }
 
 void PowerManager::notifyWeight(float weight) {

@@ -399,7 +399,7 @@ uint8_t BluetoothScale::calculateChecksum(const uint8_t* data, size_t length) {
 
 void BluetoothScale::handleTareCommand() {
     if (brew) {
-        brew->request(Brew::REQ_TARE);
+        brew->post(Command::TARE, Command::BLE);
         
         // Send tare confirmation
         uint8_t payload[] = {0x03, 0x0a, 0x01, 0x00, 0x00};
@@ -413,7 +413,7 @@ void BluetoothScale::handleTimerCommand(BeanConquerorCommand command) {
     switch (command) {
         case BeanConquerorCommand::TIMER_START:
             Serial.println("BluetoothScale: Starting timer");
-            brew->request(Brew::REQ_START);
+            brew->post(Command::START, Command::BLE);
             // Send timer start confirmation
             {
                 uint8_t payload[] = {0x03, 0x0a, 0x02, 0x01, 0x00};
@@ -423,7 +423,7 @@ void BluetoothScale::handleTimerCommand(BeanConquerorCommand command) {
             
         case BeanConquerorCommand::TIMER_STOP:
             Serial.println("BluetoothScale: Stopping timer");
-            brew->request(Brew::REQ_STOP);
+            brew->post(Command::STOP, Command::BLE);
             // Send timer stop confirmation
             {
                 uint8_t payload[] = {0x03, 0x0a, 0x03, 0x01, 0x00};
@@ -433,7 +433,7 @@ void BluetoothScale::handleTimerCommand(BeanConquerorCommand command) {
             
         case BeanConquerorCommand::TIMER_RESET:
             Serial.println("BluetoothScale: Resetting timer");
-            brew->request(Brew::REQ_RESET);
+            brew->post(Command::RESET, Command::BLE);
             // Send timer reset confirmation
             {
                 uint8_t payload[] = {0x03, 0x0a, 0x04, 0x01, 0x00};

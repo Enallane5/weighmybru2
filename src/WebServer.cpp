@@ -64,7 +64,7 @@ void diagnoseEEPROMPerformance() {
     Preferences testPrefs;
     if (testPrefs.begin("test", false)) {
         testPrefs.putInt("testkey", 42);
-        int val = testPrefs.getInt("testkey", 0);
+        testPrefs.getInt("testkey", 0);
         testPrefs.end();
         Serial.printf("EEPROM test write/read took: %lu ms\n", millis() - startTime);
     } else {
@@ -83,7 +83,7 @@ void diagnoseEEPROMPerformance() {
     
     startTime = millis();
     if (testPrefs.begin("display", true)) {
-        int decimals = testPrefs.getInt("decimals", 1);
+        testPrefs.getInt("decimals", 1);
         testPrefs.end();
         Serial.printf("Display namespace read took: %lu ms\n", millis() - startTime);
     } else {
@@ -132,28 +132,33 @@ static bool updateStarted = false;
 void webLoop() {
   static uint32_t lastLive = 0, lastStatus = 0;
   uint32_t now = millis();
-  if (restartAt && (int32_t)(now - restartAt) >= 0) {
+  if (restartAt && (int32_t)(now - restartAt) >= 0 && !liveBrew->busy()) {
     restartAt = 0;
+    liveSmb->linkDown();
     ESP.restart();
   }
   if (!liveBrew || !events.count() || now - lastLive < 100) return;
   lastLive = now;
   if (events.avgPacketsWaiting() > 4) return;
 
-  char json[300];
+  Brew::Status s = liveBrew->status();
+  char json[360];
   char* p = json;
   char* end = json + sizeof json;
-  p += snprintf(p, end - p, "{\"state\":%d,\"ms\":%lu", (int)liveBrew->state(), (unsigned long)liveBrew->elapsedMs());
-  num(p, end, "weight", liveScale->getCurrentWeight(), 2);
-  num(p, end, "flow", liveFlow->getFlowRate(), 2);
-  num(p, end, "dose", liveBrew->dose() > 0 ? liveBrew->dose() : NAN, 1);
-  num(p, end, "target", liveBrew->target(), 1);
-  num(p, end, "ratio", liveBrew->ratio(), 2);
-  num(p, end, "first_drop", liveBrew->firstDropSeconds(), 1);
-  num(p, end, "avg_flow", liveBrew->averageFlow() > 0 ? liveBrew->averageFlow() : NAN, 2);
-  num(p, end, "jitter", liveScale->jitter(), 3);
-  if (p < end) snprintf(p, end - p, ",\"cue\":%s,\"manual\":%s,\"overload\":%s}", liveBrew->cue() ? "true" : "false",
-                        liveBrew->manualStart() ? "true" : "false", liveScale->overloaded() ? "true" : "false");
+  p += snprintf(p, end - p, "{\"state\":%d,\"phase\":%d,\"flags\":%u,\"ms\":%lu", s.state, s.phase, s.flags,
+                (unsigned long)s.elapsedMs);
+  num(p, end, "weight", s.weight, 2);
+  num(p, end, "flow", s.flow, 2);
+  num(p, end, "dose", s.dose > 0 ? s.dose : NAN, 1);
+  num(p, end, "target", s.target, 1);
+  num(p, end, "ratio", s.ratio, 2);
+  num(p, end, "first_drop", s.firstDrop, 1);
+  num(p, end, "avg_flow", s.avgFlow, 2);
+  num(p, end, "jitter", s.jitter, 3);
+  num(p, end, "sps", s.sps, 1);
+  if (p < end) snprintf(p, end - p, ",\"cue\":%s,\"manual\":%s,\"overload\":%s,\"sensor\":%s,\"gaps\":%lu}",
+                        s.cue ? "true" : "false", s.manual ? "true" : "false", s.overload ? "true" : "false",
+                        s.sensorOk ? "true" : "false", (unsigned long)s.gaps);
   events.send(json, "live");
 
   if (now - lastStatus >= 3000) {
@@ -218,27 +223,27 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   getStoredSSID();            // This will cache WiFi credentials
 
   // Register API route first
-  server.on("/api/dashboard", HTTP_GET, [&scale, &flowRate, &brew, &battery, &bluetoothScale](AsyncWebServerRequest *request) {
+  server.on("/api/dashboard", HTTP_GET, [&scale, &brew, &battery, &bluetoothScale](AsyncWebServerRequest *request) {
+    Brew::Status s = brew.status();
     String json = "{";
-    json += "\"weight\":" + String(scale.getCurrentWeight(), 2) + ",";
-    json += "\"flowrate\":" + String(flowRate.getFlowRate(), 1) + ",";
+    json += "\"weight\":" + String(s.weight, 2) + ",";
+    json += "\"flowrate\":" + String(s.flow, 1) + ",";
     json += "\"scale_connected\":" + String(scale.isHX711Connected() ? "true" : "false") + ",";
     json += "\"filter_state\":\"" + scale.getFilterState() + "\",";
     
     // Always show unified mode
     json += "\"mode\":\"UNIFIED\",";
     
-    unsigned long elapsedTime = brew.elapsedMs();
+    unsigned long elapsedTime = s.elapsedMs;
     unsigned long minutes = elapsedTime / 60000;
     unsigned long seconds = (elapsedTime % 60000) / 1000;
     unsigned long milliseconds = elapsedTime % 1000;
     char timerText[16];
     snprintf(timerText, sizeof timerText, "%lu:%02lu.%03lu", minutes, seconds, milliseconds);
-    json += "\"timer_running\":" + String(brew.running() ? "true" : "false") + ",";
+    json += "\"timer_running\":" + String(s.state == Brew::RUNNING ? "true" : "false") + ",";
     json += "\"timer_elapsed\":" + String(elapsedTime) + ",";
     json += "\"timer_display\":\"" + String(timerText) + "\",";
-    float avg = brew.averageFlow();
-    json += "\"timer_avg_flowrate\":" + (avg > 0 ? String(avg, 2) : String("null"));
+    json += "\"timer_avg_flowrate\":" + (s.avgFlow > 0 ? String(s.avgFlow, 2) : String("null"));
 
     // Add battery information
     json += ",\"battery_voltage\":" + String(battery.getBatteryVoltage(), 2);
@@ -266,41 +271,37 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
 
   // A start from the web page is a deliberate press, so it may switch a paired StopMyBru on.
   server.on("/api/timer/start", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
-    brew.request(Brew::REQ_START_PUMP);
-    request->send(200, "text/plain", "Timer started");
+    if (brew.post(Command::START_PUMP, Command::WEB)) request->send(200, "text/plain", "Timer started");
+    else request->send(503, "text/plain", "Busy, try again");
   });
 
   server.on("/api/timer/stop", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
-    brew.request(Brew::REQ_STOP);
-    request->send(200, "text/plain", "Timer stopped");
+    if (brew.post(Command::STOP, Command::WEB)) request->send(200, "text/plain", "Timer stopped");
+    else request->send(503, "text/plain", "Busy, try again");
   });
 
   server.on("/api/timer/reset", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
-    brew.request(Brew::REQ_RESET);
-    request->send(200, "text/plain", "Timer reset");
+    if (brew.post(Command::RESET, Command::WEB)) request->send(200, "text/plain", "Timer reset");
+    else request->send(503, "text/plain", "Busy, try again");
   });
 
-  server.on("/api/weight", HTTP_GET, [&scale](AsyncWebServerRequest *request) {
-    request->send(200, "text/plain", String(scale.getCurrentWeight()));
+  server.on("/api/weight", HTTP_GET, [&brew](AsyncWebServerRequest *request) {
+    request->send(200, "text/plain", String(brew.status().weight));
   });
 
   // Lightweight weight-only endpoint for brewing applications
-  server.on("/api/weight-fast", HTTP_GET, [&scale](AsyncWebServerRequest *request) {
-    // Minimal processing for fastest response
-    request->send(200, "text/plain", String(scale.getCurrentWeight(), 2));
+  server.on("/api/weight-fast", HTTP_GET, [&brew](AsyncWebServerRequest *request) {
+    request->send(200, "text/plain", String(brew.status().weight, 2));
   });
 
   // Brewing mode endpoints for external devices like GaggiMate
-  server.on("/api/brew/weight", HTTP_GET, [&scale](AsyncWebServerRequest *request) {
-    // Ultra-fast response for brewing systems
-    float weight = scale.getCurrentWeight();
-    request->send(200, "text/plain", String(weight, 1)); // 1 decimal for speed
+  server.on("/api/brew/weight", HTTP_GET, [&brew](AsyncWebServerRequest *request) {
+    request->send(200, "text/plain", String(brew.status().weight, 1));
   });
   
-  server.on("/api/brew/status", HTTP_GET, [&scale, &flowRate](AsyncWebServerRequest *request) {
-    // Minimal JSON for brewing systems
-    String json = "{\"w\":" + String(scale.getCurrentWeight(), 1) + 
-                  ",\"f\":" + String(flowRate.getFlowRate(), 1) + "}";
+  server.on("/api/brew/status", HTTP_GET, [&brew](AsyncWebServerRequest *request) {
+    Brew::Status s = brew.status();
+    String json = "{\"w\":" + String(s.weight, 1) + ",\"f\":" + String(s.flow, 1) + "}";
     request->send(200, "application/json", json);
   });
 
@@ -396,48 +397,63 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   });
 
   server.on("/api/tare", HTTP_POST, [&brew](AsyncWebServerRequest *request){
-    brew.request(Brew::REQ_TARE);
-    request->send(200, "text/plain", "Scale tared");
+    if (brew.post(Command::TARE, Command::WEB)) request->send(200, "text/plain", "Scale tared");
+    else request->send(503, "text/plain", "Busy, try again");
   });
 
-  server.on("/api/set-calibrationfactor", HTTP_POST, [&scale](AsyncWebServerRequest *request){
-  if (request->hasParam("calibrationfactor", true)) {
-    String value = request->getParam("calibrationfactor", true)->value();
-    float calibrationFactor = value.toFloat();
-    Serial.printf("Updated calibration factor weight: %.2f\n", calibrationFactor);
-    request->send(200, "text/plain", "Calibration factor updated to " + value);
-    scale.set_scale(calibrationFactor); // Assuming you have a method to set the calibration factor in Scale class
-  } else {
-    request->send(400, "text/plain", "Missing 'calibrationfactor' parameter");
-  }
-});
+  // The barista's own marks for when the pump went on and off, for timing what a scale cannot see.
+  server.on("/api/mark", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
+    String pump = request->hasParam("pump", true) ? request->getParam("pump", true)->value() : "";
+    Command::Type t = pump == "on" ? Command::MARK_PUMP_ON : pump == "off" ? Command::MARK_PUMP_OFF : Command::NONE;
+    if (t == Command::NONE) request->send(400, "text/plain", "Use pump=on or pump=off");
+    else if (brew.post(t, Command::WEB)) request->send(200, "text/plain", "OK");
+    else request->send(503, "text/plain", "Busy, try again");
+  });
+
+  server.on("/api/set-calibrationfactor", HTTP_POST, [&brew](AsyncWebServerRequest *request){
+    if (!request->hasParam("calibrationfactor", true)) {
+      request->send(400, "text/plain", "Missing 'calibrationfactor' parameter");
+      return;
+    }
+    float f = request->getParam("calibrationfactor", true)->value().toFloat();
+    if (!isfinite(f) || fabsf(f) < 1.0f) request->send(400, "text/plain", "Not a usable calibration factor");
+    else if (brew.set(Brew::K_SCALE_FACTOR, f)) request->send(200, "text/plain", "Calibration factor updated to " + String(f, 3));
+    else request->send(503, "text/plain", "Busy, try again");
+  });
 
   server.on("/api/calibrate", HTTP_POST, [&scale, &brew](AsyncWebServerRequest *request){
-    if (request->hasParam("knownWeight", true)) {
-      String value = request->getParam("knownWeight", true)->value();
-      float knownWeight = value.toFloat();
-      if (knownWeight > 0 && scale.isHX711Connected()) {
-        brew.requestCalibration(knownWeight);
-        request->send(200, "text/plain", "Calibrating with " + String(knownWeight, 1) + " g");
-      } else {
-        request->send(400, "text/plain", "Invalid known weight or scale reading");
-      }
-    } else {
+    if (!request->hasParam("knownWeight", true)) {
       request->send(400, "text/plain", "Missing 'knownWeight' parameter");
+      return;
     }
+    float knownWeight = request->getParam("knownWeight", true)->value().toFloat();
+    Brew::Status s = brew.status();
+    if (!(knownWeight >= 1.0f && knownWeight <= 2000.0f) || !scale.isHX711Connected())
+      request->send(400, "text/plain", "Invalid known weight or scale reading");
+    else if (s.phase != Brew::READY && s.phase != Brew::COMPLETE && s.phase != Brew::ABORTED)
+      request->send(409, "text/plain", "Not during a shot");
+    else if (brew.post(Command::CALIBRATE, Command::WEB, knownWeight))
+      request->send(200, "text/plain", "Calibrating with " + String(knownWeight, 1) + " g");
+    else request->send(503, "text/plain", "Busy, try again");
   });
 
-  server.on("/api/calibrationfactor", HTTP_GET, [&scale](AsyncWebServerRequest *request) {
-    request->send(200, "text/plain", String(scale.getCalibrationFactor(), 6));
+  server.on("/api/calibrationfactor", HTTP_GET, [&brew](AsyncWebServerRequest *request) {
+    request->send(200, "text/plain", String(brew.status().calFactor, 6));
   });
 
   // Scale connection status endpoint
-  server.on("/api/scale/status", HTTP_GET, [&scale](AsyncWebServerRequest *request) {
+  server.on("/api/scale/status", HTTP_GET, [&scale, &brew](AsyncWebServerRequest *request) {
+    static const char* const cal[] = {"none", "running", "done", "unsteady", "bad_weight", "cancelled", "no_sensor"};
+    Brew::Status s = brew.status();
     String json = "{";
-    json += "\"connected\":" + String(scale.isHX711Connected() ? "true" : "false") + ",";
-    json += "\"weight\":" + String(scale.getCurrentWeight(), 2) + ",";
-    json += "\"raw_value\":" + String(scale.getRawValue()) + ",";
-    json += "\"calibration_factor\":" + String(scale.getCalibrationFactor(), 6);
+    json += "\"connected\":" + String(scale.isHX711Connected() && s.sensorOk ? "true" : "false") + ",";
+    json += "\"weight\":" + String(s.weight, 2) + ",";
+    json += "\"raw_value\":" + String(s.raw) + ",";
+    json += "\"calibration_factor\":" + String(s.calFactor, 6) + ",";
+    json += "\"calibration\":\"" + String(cal[s.calState < 7 ? s.calState : 0]) + "\",";
+    json += "\"sample_rate\":" + String(s.sps, 1) + ",";
+    json += "\"gaps\":" + String(s.gaps) + ",";
+    json += "\"commands_lost\":" + String(s.commandsLost);
     json += "}";
     request->send(200, "application/json", json);
   });
@@ -494,36 +510,28 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     request->send(200, "application/json", json);
   });
 
-  server.on("/api/wifi-toggle", HTTP_POST, [](AsyncWebServerRequest *request) {
-    bool currentlyEnabled = isWiFiEnabled() && WiFi.getMode() != WIFI_OFF;
-    
-    if (currentlyEnabled) {
-      // Send response before disabling WiFi
+  // The main loop switches WiFi a moment later, so the reply gets out first.
+  server.on("/api/wifi-toggle", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
+    if (isWiFiEnabled() && WiFi.getMode() != WIFI_OFF) {
+      brew.post(Command::WIFI_DOWN, Command::WEB);
       request->send(200, "text/plain", "WiFi disabled for battery saving. Device will be inaccessible until WiFi is re-enabled.");
-      // Add delay to allow response to be sent, then disable WiFi
-      delay(100);
-      disableWiFi();
     } else {
-      enableWiFi();
+      brew.post(Command::WIFI_UP, Command::WEB);
       request->send(200, "text/plain", "WiFi enabled");
     }
   });
 
-  server.on("/api/wifi-enable", HTTP_POST, [](AsyncWebServerRequest *request) {
-    if (request->hasParam("enabled", true)) {
-      bool enabled = request->getParam("enabled", true)->value() == "true";
-      if (enabled) {
-        enableWiFi();
-        request->send(200, "text/plain", "WiFi enabled");
-      } else {
-        // Send response before disabling WiFi
-        request->send(200, "text/plain", "WiFi disabled for battery saving. Device will be inaccessible until WiFi is re-enabled.");
-        // Add delay to allow response to be sent, then disable WiFi
-        delay(100);
-        disableWiFi();
-      }
-    } else {
+  server.on("/api/wifi-enable", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
+    if (!request->hasParam("enabled", true)) {
       request->send(400, "text/plain", "Missing enabled parameter");
+      return;
+    }
+    if (request->getParam("enabled", true)->value() == "true") {
+      brew.post(Command::WIFI_UP, Command::WEB);
+      request->send(200, "text/plain", "WiFi enabled");
+    } else {
+      brew.post(Command::WIFI_DOWN, Command::WEB);
+      request->send(200, "text/plain", "WiFi disabled for battery saving. Device will be inaccessible until WiFi is re-enabled.");
     }
   });
 
@@ -587,8 +595,8 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     }
   });
 
-  server.on("/api/flowrate", HTTP_GET, [&flowRate](AsyncWebServerRequest *request) {
-    request->send(200, "text/plain", String(flowRate.getFlowRate(), 1));
+  server.on("/api/flowrate", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->send(200, "text/plain", String(liveBrew->status().flow, 1));
   });
 
   // Bluetooth status API
@@ -610,31 +618,31 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     request->send(200, "application/json", json);
   });
 
-  server.on("/api/filter-settings", HTTP_POST, [&scale](AsyncWebServerRequest *request) {
+  server.on("/api/filter-settings", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
     String response = "{\"status\":\"success\",\"message\":\"";
     bool updated = false;
     
     if (request->hasParam("brewingThreshold", true)) {
       float threshold = request->getParam("brewingThreshold", true)->value().toFloat();
-      scale.setBrewingThreshold(threshold);
+      brew.set(Brew::K_BREW_THRESHOLD, threshold);
       response += "Brewing threshold updated. ";
       updated = true;
     }
     if (request->hasParam("stabilityTimeout", true)) {
       unsigned long timeout = request->getParam("stabilityTimeout", true)->value().toInt();
-      scale.setStabilityTimeout(timeout);
+      brew.set(Brew::K_STABILITY_TIMEOUT, timeout);
       response += "Stability timeout updated. ";
       updated = true;
     }
     if (request->hasParam("medianSamples", true)) {
       int samples = request->getParam("medianSamples", true)->value().toInt();
-      scale.setMedianSamples(samples);
+      brew.set(Brew::K_MEDIAN_SAMPLES, samples);
       response += "Median samples updated. ";
       updated = true;
     }
     if (request->hasParam("averageSamples", true)) {
       int samples = request->getParam("averageSamples", true)->value().toInt();
-      scale.setAverageSamples(samples);
+      brew.set(Brew::K_AVERAGE_SAMPLES, samples);
       response += "Average samples updated. ";
       updated = true;
     }
@@ -655,7 +663,7 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     json += "\"stabilityTimeout\":" + String(scale.getStabilityTimeout()) + ",";
     json += "\"medianSamples\":" + String(scale.getMedianSamples()) + ",";
     json += "\"averageSamples\":" + String(scale.getAverageSamples()) + ",";
-    json += "\"currentWeight\":" + String(scale.getCurrentWeight(), 1);
+    json += "\"currentWeight\":" + String(liveBrew->status().weight, 1);
     json += "}";
     request->send(200, "application/json", json);
   });
@@ -759,13 +767,15 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     json += "\"setpoint\":" + String(smb.getSetpoint(), 1) + ",";
     json += "\"invert\":" + String(smb.isInverted() ? "true" : "false") + ",";
     json += "\"lastWeight\":" + String(smb.getSmbLastWeight(), 1) + ",";
-    json += "\"lastSeenMs\":" + String(smb.getLastSeenMs());
+    json += "\"lastSeenMs\":" + String(smb.getLastSeenMs()) + ",";
+    json += "\"relayOffStatus\":" + String(smb.relayOffStatus()) + ",";
+    json += "\"sendFailures\":" + String(smb.sendFailures());
     json += "}";
     request->send(200, "application/json", json);
   });
 
   server.on("/api/smb/pair/start", HTTP_POST, [&smb](AsyncWebServerRequest *request) {
-    smb.startPairing();
+    smb.requestPairing();
     request->send(200, "text/plain", "Pairing started");
   });
 
@@ -789,27 +799,27 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   server.on("/api/smb/setpoint", HTTP_POST, [&smb](AsyncWebServerRequest *request) {
     if (request->hasParam("value", true)) {
       float val = request->getParam("value", true)->value().toFloat();
-      smb.setSetpoint(val);
+      smb.requestConfig(val, smb.isInverted());
       request->send(200, "text/plain", "Setpoint updated");
     } else {
       request->send(400, "text/plain", "Missing 'value' parameter");
     }
   });
 
-  server.on("/api/smb/relay/on", HTTP_POST, [&smb](AsyncWebServerRequest *request) {
-    smb.sendRelayOn();
-    request->send(200, "text/plain", "Relay on sent");
+  server.on("/api/smb/relay/on", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
+    if (brew.post(Command::RELAY_ON, Command::WEB)) request->send(200, "text/plain", "Relay on sent");
+    else request->send(503, "text/plain", "Busy, try again");
   });
 
-  server.on("/api/smb/relay/off", HTTP_POST, [&smb](AsyncWebServerRequest *request) {
-    smb.sendRelayOff();
+  server.on("/api/smb/relay/off", HTTP_POST, [&brew](AsyncWebServerRequest *request) {
+    brew.post(Command::RELAY_OFF, Command::WEB);
     request->send(200, "text/plain", "Relay off sent");
   });
 
   server.on("/api/smb/invert", HTTP_POST, [&smb](AsyncWebServerRequest *request) {
     if (request->hasParam("invert", true)) {
       bool inv = request->getParam("invert", true)->value() == "true";
-      smb.setInvert(inv);
+      smb.requestConfig(smb.getSetpoint(), inv);
       request->send(200, "text/plain", "Invert updated");
     } else {
       request->send(400, "text/plain", "Missing 'invert' parameter");
@@ -817,7 +827,7 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   });
 
   server.on("/api/smb/unpair", HTTP_POST, [&smb](AsyncWebServerRequest *request) {
-    smb.unpair();
+    smb.requestUnpair();
     request->send(200, "text/plain", "Unpaired");
   });
 
@@ -825,14 +835,16 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html").setCacheControl("no-cache");
 
   server.on("/api/brew", HTTP_GET, [&brew](AsyncWebServerRequest *request) {
-    char json[340];
+    Brew::Status s = brew.status();
+    char json[440];
     snprintf(json, sizeof json,
              "{\"dose\":%.1f,\"ratio\":%.2f,\"target\":%.1f,\"target_set\":%.1f,\"auto_start\":%s,\"lag\":%.2f,"
-             "\"auto_tare\":%s,\"zero_track\":%s,\"dosing_cup\":%.1f,\"pump_start\":%s,\"pump_level\":%.3f}",
-             brew.dose(), brew.ratioSetting(), brew.target(), brew.targetSetting(),
-             brew.autoStart() ? "true" : "false", brew.lagSeconds(), brew.autoTare() ? "true" : "false",
-             brew.zeroTracking() ? "true" : "false", brew.dosingCup(), brew.pumpStart() ? "true" : "false",
-             brew.pumpLevel());
+             "\"auto_tare\":%s,\"zero_track\":%s,\"dosing_cup\":%.1f,\"pump_start\":%s,\"pump_level\":%.3f,"
+             "\"lead_count\":%u,\"lead_spread\":%.2f,\"machine\":%u,\"grind\":%.1f,\"recipe\":%u}",
+             s.dose, s.ratioSet, s.target, s.targetSet, s.autoStart ? "true" : "false", s.lag,
+             s.autoTare ? "true" : "false", s.zeroTrack ? "true" : "false", s.dosingCup,
+             s.pumpStart ? "true" : "false", s.pumpLevel, s.leadCount, isnan(s.leadSpread) ? -1.0f : s.leadSpread,
+             s.machine, s.grind10 / 10.0f, s.recipe);
     request->send(200, "application/json", json);
   });
 
@@ -842,23 +854,29 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
       out = request->getParam(name, true)->value().toFloat();
       return true;
     };
+    auto flag = [request](const char* name, float& out) {
+      if (!request->hasParam(name, true)) return false;
+      out = request->getParam(name, true)->value() == "true";
+      return true;
+    };
     float v;
-    if (num("dose", v)) brew.setDose(v);
-    if (num("ratio", v)) brew.setRatio(v);
-    if (num("target", v)) brew.setTarget(v);
-    if (request->hasParam("auto_start", true))
-      brew.setAutoStart(request->getParam("auto_start", true)->value() == "true");
-    if (request->hasParam("reset_lag", true)) brew.resetLearning();
-    if (request->hasParam("auto_tare", true))
-      brew.setAutoTare(request->getParam("auto_tare", true)->value() == "true");
-    if (request->hasParam("zero_track", true))
-      brew.setZeroTracking(request->getParam("zero_track", true)->value() == "true");
-    if (request->hasParam("forget_dosing_cup", true)) brew.forgetDosingCup();
-    if (request->hasParam("pump_start", true))
-      brew.setPumpStart(request->getParam("pump_start", true)->value() == "true");
-    if (num("pump_level", v)) brew.setPumpLevel(v / 1000);
-    if (num("hold_auto_tare", v)) brew.holdAutoTare((uint32_t)constrain(v, 0.0f, 120.0f) * 1000);
-    request->send(200, "text/plain", "OK");
+    bool ok = true;
+    if (num("dose", v)) ok &= brew.set(Brew::K_DOSE, v);
+    if (num("ratio", v)) ok &= brew.set(Brew::K_RATIO, v);
+    if (num("target", v)) ok &= brew.set(Brew::K_TARGET, v);
+    if (flag("auto_start", v)) ok &= brew.set(Brew::K_AUTO_START, v);
+    if (request->hasParam("reset_lag", true)) ok &= brew.set(Brew::K_RESET_LEARNING, 1);
+    if (flag("auto_tare", v)) ok &= brew.set(Brew::K_AUTO_TARE, v);
+    if (flag("zero_track", v)) ok &= brew.set(Brew::K_ZERO_TRACK, v);
+    if (request->hasParam("forget_dosing_cup", true)) ok &= brew.set(Brew::K_FORGET_DOSING_CUP, 1);
+    if (flag("pump_start", v)) ok &= brew.set(Brew::K_PUMP_START, v);
+    if (num("pump_level", v)) ok &= brew.set(Brew::K_PUMP_LEVEL, v / 1000);
+    if (num("hold_auto_tare", v)) ok &= brew.set(Brew::K_HOLD_AUTO_TARE, v);
+    if (num("machine", v)) ok &= brew.set(Brew::K_MACHINE, v);
+    if (num("grind", v)) ok &= brew.set(Brew::K_GRIND, v);
+    if (num("recipe", v)) ok &= brew.set(Brew::K_RECIPE, v);
+    if (ok) request->send(200, "text/plain", "OK");
+    else request->send(503, "text/plain", "Busy, some settings were not kept");
   });
 
   server.on("/api/time", HTTP_POST, [&shots](AsyncWebServerRequest *request) {
@@ -905,7 +923,7 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
         bool fs = request->hasParam("fs");
         updateStarted = true;
         updateError = "";
-        if (brew.running()) updateError = "Not during a shot";
+        if (brew.status().state == Brew::RUNNING) updateError = "Not during a shot";
         else if (fs && (len < 16 || memcmp(data + 8, "littlefs", 8) != 0)) updateError = "Not a filesystem image";
         else if (!fs && data[0] != 0xE9) updateError = "Not a firmware file";
         if (!updateError.isEmpty()) return;

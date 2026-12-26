@@ -39,6 +39,12 @@ float fw_jitter() { return NAN; }
 int fw_shot_count() { return 0; }
 bool fw_summary() { return false; }
 void fw_set(const char*, float) {}
+int fw_phase() { return -1; }
+float fw_yield() { return NAN; }
+int fw_flags() { return -1; }
+void fw_mark_pump(bool) {}
+int fw_cal_state() { return -1; }
+long fw_commands_lost() { return -1; }
 void fw_pair_smb() {}
 float fw_shown_weight() { return NAN; }
 int fw_shown_decimals() { return -1; }

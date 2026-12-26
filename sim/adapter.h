@@ -23,6 +23,13 @@ int fw_shot_count();
 bool fw_summary();
 void fw_set(const char* key, float value);
 void fw_pair_smb();
+// The shot as the firmware sees it; -1 / NAN where the build has no such thing.
+int fw_phase();            // 0 ready, 1 waiting for drops, 2 extracting, 3 settling, 4 complete, 5 aborted
+float fw_yield();          // the shot's yield: final once complete
+int fw_flags();
+void fw_mark_pump(bool on);
+int fw_cal_state();        // 0 none, 1 running, 2 done, 3 unsteady, 4 bad weight, 5 cancelled
+long fw_commands_lost();
 // What the OLED shows; NAN / -1 / false where the firmware has no such thing.
 float fw_shown_weight();
 int fw_shown_decimals();

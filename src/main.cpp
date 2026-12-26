@@ -217,6 +217,7 @@ void setup() {
 
   // Initialise StopMyBru ESP-NOW link (after WiFi is up)
   smbComms.begin();
+  setWiFiOffHook([]() { smbComms.linkDown(); });
 
   brew.begin();
   shotLog.begin();
@@ -232,7 +233,7 @@ void loop() {
     float weight = scale.getCurrentWeight();
     flowRate.update(weight, scale.sampleTime());
     brew.onReading(weight, flowRate.getFlowRate(), scale.sampleTime());
-    if (brew.running()) shotLog.sample(brew.elapsedMs(), weight, flowRate.getFlowRate());
+    if (brew.recording()) shotLog.sample(brew.elapsedMs(), weight, flowRate.getFlowRate());
     powerManager.notifyWeight(weight);
     if (millis() - lastSmbUpdate >= 50) {
       smbComms.sendWeightUpdate(weight);
@@ -240,6 +241,15 @@ void loop() {
     }
   }
   brew.loop();
+  // WiFi changes wait a moment so a web reply can get out first.
+  static Command wifiCmd;
+  Command c;
+  if (!wifiCmd.type && brew.takeSystem(c)) wifiCmd = c;
+  if (wifiCmd.type && millis() - wifiCmd.at >= 300) {
+    if (wifiCmd.type == Command::WIFI_DOWN && isWiFiEnabled()) disableWiFi();
+    else if (wifiCmd.type == Command::WIFI_UP && !isWiFiEnabled()) enableWiFi();
+    wifiCmd = Command();
+  }
   shotLog.loop();
   webLoop();
   if (brew.justFinished()) shotLog.finish(brew);
@@ -273,8 +283,15 @@ void loop() {
   
   // Update battery monitor
   batteryMonitor.update();
-  if (batteryMonitor.flat() && !brew.running()) {
+  // A flat battery waits for a running shot, but not for one that never ends.
+  static uint32_t flatSince = 0;
+  bool flat = batteryMonitor.flat();
+  uint32_t now = millis();
+  if (!flat) flatSince = 0;
+  else if (!flatSince) flatSince = now ? now : 1;
+  if (flat && (!brew.busy() || now - flatSince > 60000)) {
     brew.beforeSleep();
+    if (brew.justFinished()) shotLog.finish(brew);
     if (oledDisplay.isConnected()) {
       oledDisplay.showBatteryLowMessage(batteryMonitor.getBatteryVoltage(), 3000);
       delay(3000);

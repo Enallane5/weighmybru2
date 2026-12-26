@@ -42,12 +42,13 @@ void TouchSensor::update() {
 
     if (tarePending && (long)(now - tareAt) >= 0) {
         tarePending = false;
-        brewPtr->request(Brew::REQ_TARE);
+        brewPtr->post(Command::TARE, Command::PAD);
         if (displayPtr) displayPtr->showTaredMessage();
     }
 }
 
 void TouchSensor::handleWiFiToggle() {
-    toggleWiFi();
-    if (displayPtr) displayPtr->showWiFiStatusMessage(isWiFiEnabled());
+    bool on = !isWiFiEnabled();
+    brewPtr->post(on ? Command::WIFI_UP : Command::WIFI_DOWN, Command::PAD);
+    if (displayPtr) displayPtr->showWiFiStatusMessage(on);
 }

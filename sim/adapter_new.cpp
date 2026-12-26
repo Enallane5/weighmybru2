@@ -16,13 +16,13 @@ double fw_timer() { return brew.seconds(); }
 bool fw_timer_running() { return brew.running(); }
 
 // The same calls the web and Bluetooth handlers make.
-void fw_web_start() { brew.request(Brew::REQ_START_PUMP); }
-void fw_web_stop() { brew.request(Brew::REQ_STOP); }
-void fw_web_tare() { brew.request(Brew::REQ_TARE); }
-void fw_ble_start() { brew.request(Brew::REQ_START); }
-void fw_ble_stop() { brew.request(Brew::REQ_STOP); }
-void fw_ble_reset() { brew.request(Brew::REQ_RESET); }
-void fw_calibrate(float known) { brew.requestCalibration(known); }
+void fw_web_start() { brew.post(Command::START_PUMP, Command::WEB); }
+void fw_web_stop() { brew.post(Command::STOP, Command::WEB); }
+void fw_web_tare() { brew.post(Command::TARE, Command::WEB); }
+void fw_ble_start() { brew.post(Command::START, Command::BLE); }
+void fw_ble_stop() { brew.post(Command::STOP, Command::BLE); }
+void fw_ble_reset() { brew.post(Command::RESET, Command::BLE); }
+void fw_calibrate(float known) { brew.post(Command::CALIBRATE, Command::WEB, known); }
 
 float fw_dose() { return brew.dose() > 0 ? brew.dose() : NAN; }
 float fw_target() { return brew.target(); }
@@ -33,6 +33,12 @@ double fw_first_drop() { return brew.firstDropSeconds(); }
 int fw_shot_count() { return shotLog.count(); }
 bool fw_summary() { return brew.state() == Brew::DONE; }
 void fw_set(const char*, float) {}
+int fw_phase() { return brew.phase(); }
+float fw_yield() { return brew.phase() == Brew::READY ? brew.summary().yield : brew.yield(); }
+int fw_flags() { return brew.shotFlags(); }
+void fw_mark_pump(bool on) { brew.post(on ? Command::MARK_PUMP_ON : Command::MARK_PUMP_OFF, Command::WEB); }
+int fw_cal_state() { return scale.calState(); }
+long fw_commands_lost() { return brew.status().commandsLost; }
 void fw_pair_smb() {}
 
 #include "Display.h"

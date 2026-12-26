@@ -133,7 +133,7 @@ void Display::update() {
     
     // Check if message duration has elapsed
     if (showingMessage) {
-        int effectiveDuration = messageDuration;
+        unsigned long effectiveDuration = messageDuration;
         // Use shorter duration for tared message
         if (currentMessage == "Tared message") {
             effectiveDuration = 1000; // Half of default duration for quick feedback
@@ -199,7 +199,7 @@ void Display::showMessage(const String& message, int duration) {
     int maxCharsPerLine = 21; // For 128px width
     int currentLine = 0;
     
-    for (int i = 0; i < message.length() && currentLine < 4; i += maxCharsPerLine) {
+    for (int i = 0; i < (int)message.length() && currentLine < 4; i += maxCharsPerLine) {
         String line = message.substring(i, min(i + maxCharsPerLine, (int)message.length()));
         display->setCursor(0, currentLine * lineHeight);
         display->print(line);

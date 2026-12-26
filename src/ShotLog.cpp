@@ -102,14 +102,14 @@ void ShotLog::finish(const Brew& brew) {
     h.version = 1;
     h.samples = n;
     h.time = clockSet ? clockOffset + millis() / 1000 : 0;
-    h.durationMs = brew.elapsedMs();
-    float drop = brew.firstDropSeconds();
-    h.firstDropMs = isnan(drop) ? -1 : (int32_t)(drop * 1000);
-    h.dose10 = (int16_t)lroundf(brew.dose() * 10);
-    h.yield10 = (int16_t)lroundf(brew.yield() * 10);
-    h.target10 = (int16_t)lroundf(brew.target() * 10);
-    h.avgFlow100 = (int16_t)lroundf(brew.averageFlow() * 100);
-    h.flags = (brew.manualStart() ? 1 : 0) | (brew.cue() ? 2 : 0);
+    const Brew::Summary& s = brew.summary();
+    h.durationMs = s.durationMs;
+    h.firstDropMs = isnan(s.firstDrop) ? -1 : (int32_t)(s.firstDrop * 1000);
+    h.dose10 = (int16_t)lroundf(s.ctx.dose * 10);
+    h.yield10 = (int16_t)lroundf(s.yield * 10);
+    h.target10 = (int16_t)lroundf(s.ctx.target * 10);
+    h.avgFlow100 = (int16_t)lroundf(s.avgFlow * 100);
+    h.flags = (s.flags & Brew::F_MANUAL ? 1 : 0) | (s.flags & Brew::F_CUE ? 2 : 0);
 
     File f = LittleFS.open(path(nextId), FILE_WRITE);
     n = 0;

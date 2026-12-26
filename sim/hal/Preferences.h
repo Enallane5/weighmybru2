@@ -22,6 +22,8 @@ public:
     uint32_t getUInt(const char* k, uint32_t d = 0) { return getT(k, d); }
     size_t putULong(const char* k, uint32_t v) { return putT(k, v); }
     uint32_t getULong(const char* k, uint32_t d = 0) { return getT(k, d); }
+    size_t putShort(const char* k, int16_t v) { return putT(k, v); }
+    int16_t getShort(const char* k, int16_t d = 0) { return getT(k, d); }
     size_t putUShort(const char* k, uint16_t v) { return putT(k, v); }
     uint16_t getUShort(const char* k, uint16_t d = 0) { return getT(k, d); }
     size_t putUChar(const char* k, uint8_t v) { return putT(k, v); }
