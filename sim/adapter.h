@@ -19,6 +19,7 @@ float fw_ratio();
 bool fw_cue();
 float fw_jitter();
 double fw_first_drop();
+double fw_drop_uncertainty();  // s, as the firmware rates its own first-drop time
 int fw_shot_count();
 bool fw_summary();
 void fw_set(const char* key, float value);

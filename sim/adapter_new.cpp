@@ -30,6 +30,7 @@ float fw_ratio() { return brew.ratio(); }
 bool fw_cue() { return brew.cue(); }
 float fw_jitter() { return scale.jitter(); }
 double fw_first_drop() { return brew.firstDropSeconds(); }
+double fw_drop_uncertainty() { return brew.dropUncertainty(); }
 int fw_shot_count() { return shotLog.count(); }
 bool fw_summary() { return brew.state() == Brew::DONE; }
 void fw_set(const char*, float) {}

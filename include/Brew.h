@@ -192,9 +192,13 @@ private:
     float base = 0;
     bool baseSet = false;
     uint32_t cross1 = 0, cross2 = 0;
-    static const int FIT_MAX = 64;
-    float fitT[FIT_MAX], fitW[FIT_MAX];
-    int fitN = 0;
+    struct Bin { uint32_t ms; float w; };
+    static const int BINS = 160, BIN_MS = 50;
+    Bin bins[BINS];
+    int binHead = 0, binCount = 0, binN = 0;
+    uint32_t binMs0 = 0;
+    float binT = 0, binW = 0;
+    void bin(float g, uint32_t ms);
 
     float doseG = 0, ratioSet = 2.0f, targetSet = 36.0f;
     uint32_t doseMs = 0;

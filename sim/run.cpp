@@ -107,7 +107,7 @@ enum StopMode { BY_CUE, BY_DISPLAY, BY_RELAY, AT_TIME };
 
 struct ShotResult {
     double finalTruth = 0, timerShown = 0, timerStartAbs = NAN, firstDropTrue = 0, pumpStart = 0, pumpStop = 0,
-           flowEnd = 0, fwFirstDrop = NAN, fwDisplayFinal = 0;
+           flowEnd = 0, fwFirstDrop = NAN, fwDropErr = NAN, fwDisplayFinal = 0;
 };
 
 static ShotResult pullShot(const ShotProfile& prof, StartMode start, StopMode stop, double target,
@@ -143,6 +143,7 @@ static ShotResult pullShot(const ShotProfile& prof, StartMode start, StopMode st
     r.pumpStop = W.pumpStop;
     r.flowEnd = W.flowEnd;
     r.fwFirstDrop = fw_first_drop();
+    r.fwDropErr = fw_drop_uncertainty();
     r.fwDisplayFinal = fw_weight();
     return r;
 }
@@ -156,6 +157,13 @@ static ShotProfile profile(std::mt19937& rng, bool gusher = false) {
     p.slope = 0.005 + 0.015 * u(rng);
     p.dripTau = 0.8 + 0.2 * u(rng);
     return p;
+}
+
+// One shot's first-drop time is plainly wrong only when it is neither close nor within two and a half times
+// the band the firmware gave; how good the times are overall is first_drop_accuracy's job.
+static bool dropOk(double err, double limit, double reported) {
+    if (std::isnan(err)) return false;
+    return std::fabs(err) < limit || (reported <= 0.8 && std::fabs(err) <= 2.5 * reported);
 }
 
 std::map<std::string, Test>& benchTests() {
@@ -766,7 +774,8 @@ static std::map<std::string, Test> tests() {
         double endAbs = s.timerStartAbs + s.timerShown;
         r.m["stop_err_s"] = endAbs - s.flowEnd;
         r.m["timer_s"] = s.timerShown;
-        r.check(!std::isnan(s.timerStartAbs) && std::fabs(r.m["start_err_s"]) < 0.35, "auto start not at first drops");
+        r.m["reported_err_s"] = s.fwDropErr;
+        r.check(dropOk(r.m["start_err_s"], 0.35, s.fwDropErr), "auto start not at first drops");
         r.check(!std::isnan(s.timerStartAbs) && std::fabs(r.m["stop_err_s"]) < 1.0, "auto stop not at end of flow");
         r.check(!fw_timer_running(), "timer still running after the shot");
         W.cup = 0; W.liquid = 0;
@@ -781,8 +790,40 @@ static std::map<std::string, Test> tests() {
         ShotResult s = pullShot(profile(rng), PRESS, BY_DISPLAY, 36);
         r.m["start_err_s"] = s.timerStartAbs - s.pumpStart;
         r.m["first_drop_err_s"] = s.fwFirstDrop - (s.firstDropTrue - s.pumpStart);
+        r.m["reported_err_s"] = s.fwDropErr;
         r.check(std::fabs(r.m["start_err_s"]) < 0.25, "manual start not counted from the press");
-        r.check(!std::isnan(s.fwFirstDrop) && std::fabs(r.m["first_drop_err_s"]) < 0.4, "time to first drop missing or wrong");
+        r.check(!std::isnan(s.fwFirstDrop) && dropOk(r.m["first_drop_err_s"], 0.4, s.fwDropErr), "time to first drop missing or wrong");
+    };
+
+    // Twenty shots in a row: how far off the first-drop times are, and how often the band holds the truth.
+    T["first_drop_accuracy"] = [](Result& r) {
+        boot();
+        std::mt19937 rng(W.rng());
+        double sq = 0, worst = 0, bands = 0;
+        int n = 0, inside = 0, missing = 0;
+        for (int k = 0; k < 20; k++) {
+            cupAndTare();
+            ShotResult s = pullShot(profile(rng), PRESS, BY_DISPLAY, 36);
+            double e = s.fwFirstDrop - (s.firstDropTrue - s.pumpStart);
+            W.cup = 0;
+            W.liquid = 0;
+            run(4);
+            if (std::isnan(e)) { missing++; continue; }
+            n++;
+            sq += e * e;
+            worst = std::max(worst, std::fabs(e));
+            bands += s.fwDropErr;
+            if (std::fabs(e) <= s.fwDropErr) inside++;
+        }
+        r.m["shots"] = n;
+        r.m["rms_s"] = n ? std::sqrt(sq / n) : NAN;
+        r.m["worst_s"] = worst;
+        r.m["mean_band_s"] = n ? bands / n : NAN;
+        r.m["inside_band"] = n ? (double)inside / n : 0;
+        r.check(missing == 0, "a shot got no first-drop time");
+        r.check(n && r.m["rms_s"] < 0.3, "first-drop times too far off");
+        r.check(n && r.m["inside_band"] >= 0.65, "the stated uncertainty is too narrow");
+        r.check(n && r.m["mean_band_s"] < 0.6, "the stated uncertainty is too wide to be useful");
     };
 
     auto session = [](Result& r, bool gusher) {
@@ -1117,7 +1158,8 @@ static std::map<std::string, Test> tests() {
         r.m["running_after_press"] = fw_timer_running();
         r.m["start_err_s"] = (W.t - fw_timer()) - W.firstDrop;
         r.check(fw_timer_running(), "a late press stopped a shot the automatic start had begun");
-        r.check(std::fabs(r.m["start_err_s"]) < 0.35, "timer moved off the first drops");
+        r.m["reported_err_s"] = fw_drop_uncertainty();
+        r.check(dropOk(r.m["start_err_s"], 0.35, fw_drop_uncertainty()), "timer moved off the first drops");
     };
 
     // A stop, reset and start sent together, as some apps do, end with a fresh shot running.

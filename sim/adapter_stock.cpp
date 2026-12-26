@@ -35,6 +35,7 @@ float fw_target() { return NAN; }
 float fw_ratio() { return NAN; }
 bool fw_cue() { return false; }
 double fw_first_drop() { return NAN; }
+double fw_drop_uncertainty() { return NAN; }
 float fw_jitter() { return NAN; }
 int fw_shot_count() { return 0; }
 bool fw_summary() { return false; }

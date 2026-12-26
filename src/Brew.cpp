@@ -235,6 +235,7 @@ void Brew::event(uint8_t type, uint8_t src, uint32_t ms, float value, uint8_t qu
 void Brew::trackOnset(float w, float q, uint32_t ms) {
     float prevW = lastWeight;
     if (!baseSet || fabsf(w - prevW) > STEP) stepMs = ms;
+    bin(scale.rawGrams(), ms);
     // A cup or a hand rings the platform for a few hundred ms.
     if (!baseSet || ms - stepMs < 1000) {
         base = w;
@@ -247,19 +248,13 @@ void Brew::trackOnset(float w, float q, uint32_t ms) {
         if (w < base) base = w;
         if (w < base + RISE1) return;
         cross1 = ms;
-        fitN = 0;
     }
     if (!cross2) {
         if (w < base + RISE1) {
             cross1 = 0;
             return;
         }
-        if (fitN < FIT_MAX) {
-            fitT[fitN] = (ms - cross1) / 1000.0f;
-            fitW[fitN] = w - base;
-            fitN++;
-        }
-        if (w >= base + RISE2 || fitN == FIT_MAX) cross2 = ms;
+        if (w >= base + RISE2 || ms - cross1 > 4000) cross2 = ms;
     }
     // A small step that never turned into flow, like a few beans: take it as the new rest.
     if (q < 0.1f && ms - cross1 > 2500) {
@@ -268,57 +263,109 @@ void Brew::trackOnset(float w, float q, uint32_t ms) {
     }
 }
 
-// Least squares y = a + b x; returns false when there is no usable slope.
-static bool line(const float* x, const float* y, int n, double& a, double& b, double& sse, double& sxx, double& mx) {
-    double sx = 0, sy = 0;
-    for (int i = 0; i < n; i++) { sx += x[i]; sy += y[i]; }
-    mx = sx / n;
-    double my = sy / n, sxy = 0;
-    sxx = 0;
-    for (int i = 0; i < n; i++) {
-        sxx += (x[i] - mx) * (x[i] - mx);
-        sxy += (x[i] - mx) * (y[i] - my);
+// Unfiltered readings averaged over 50 ms, so the onset fit sees the same spacing at any sample rate
+// and none of the display filter's delay.
+void Brew::bin(float g, uint32_t ms) {
+    if (binN && ms - binMs0 >= BIN_MS) {
+        bins[binHead] = {binMs0 + (uint32_t)(binT / binN), binW / binN};
+        binHead = (binHead + 1) % BINS;
+        if (binCount < BINS) binCount++;
+        binN = 0;
     }
-    if (sxx <= 0) return false;
-    b = sxy / sxx;
-    a = my - b * mx;
-    sse = 0;
-    for (int i = 0; i < n; i++) sse += (y[i] - a - b * x[i]) * (y[i] - a - b * x[i]);
-    return b > 0;
+    if (!binN) {
+        binMs0 = ms;
+        binT = binW = 0;
+    }
+    binT += ms - binMs0;
+    binW += g;
+    binN++;
 }
 
-// Where the first drop landed. Early flow either rises with time (the weight grows with t^2, so its
-// square root is a straight line) or arrives at once (the weight itself is a straight line). Both are
-// fitted and the one that matches the weights better is followed back to zero.
-bool Brew::onset(uint32_t& at, float& err) const {
-    float fallbackSpacing = scale.sampleRate() > 0 ? 1.0f / scale.sampleRate() : 0.1f;
-    at = cross1 - min(cross1, (uint32_t)(fallbackSpacing * 1000));
-    err = 0.5f;
-    if (fitN < 4) return false;
-    float root[FIT_MAX];
-    for (int i = 0; i < fitN; i++) root[i] = sqrtf(fmaxf(fitW[i], 0));
-    double a1, b1, s1, xx1, m1, a2, b2, s2, xx2, m2;
-    bool okRoot = line(fitT, root, fitN, a1, b1, s1, xx1, m1);
-    bool okLin = line(fitT, fitW, fitN, a2, b2, s2, xx2, m2);
-    double wsse1 = 0;
-    if (okRoot)
-        for (int i = 0; i < fitN; i++) {
-            double p = a1 + b1 * fitT[i], e = (p > 0 ? p * p : 0) - fitW[i];
-            wsse1 += e * e;
-        }
-    bool useRoot = okRoot && (!okLin || wsse1 <= s2);
-    if (!okRoot && !okLin) return false;
-    double a = useRoot ? a1 : a2, b = useRoot ? b1 : b2, sse = useRoot ? s1 : s2, sxx = useRoot ? xx1 : xx2,
-           mx = useRoot ? m1 : m2;
-    double x0 = -a / b;  // seconds after cross1, normally negative
-    double se = sqrt(sse / max(1, fitN - 2)) / b * sqrt(1.0 / fitN + (x0 - mx) * (x0 - mx) / sxx);
-    err = (float)min(2.0, se + fallbackSpacing / 2);
-    if (x0 > 0.05 || x0 < -4.0) {
-        err = max(err, 1.0f);
-        x0 = constrain(x0, -4.0, 0.0);
+// Where the first drop landed: the readings rest, then rise with one of a few shapes. A stream at once
+// rises in a straight line; flow that builds up rises as t^1.5 or t^2, or as a first-order ramp that
+// starts like t^2 and straightens out. Every shape and every t0 on a 20 ms grid up to the first rise is
+// fitted by least squares and the best is taken; the spread of t0 that fits almost as well is the uncertainty.
+static const int SHAPES = 6;
+static const float TAU[] = {0, 0, 0, 0.5f, 1.0f, 2.0f};
+
+static float rise(int s, float d, float ex, float e0) {
+    if (d <= 0) return 0;
+    return s == 0 ? d : s == 1 ? d * sqrtf(d) : s == 2 ? d * d : d - TAU[s] * (1 - ex * e0);
+}
+
+// Least-squares misfit of rest-then-rise with shape s starting at t0, the weights centred on their mean.
+// ex holds e^(-t/tau) for the ramps. With res, the leftover of each reading is written there.
+static float misfit(int s, float t0, const float* t, const float* y, const float* ex, int n, float* res = nullptr) {
+    float e0 = s >= 3 ? expf(t0 / TAU[s]) : 0;
+    float sx = 0, sxx = 0, sxy = 0, syy = 0;
+    for (int i = 0; i < n; i++) {
+        float x = rise(s, t[i] - t0, ex[i], e0);
+        sx += x; sxx += x * x; sxy += x * y[i]; syy += y[i] * y[i];
     }
-    int32_t back = (int32_t)(-min(0.0, x0) * 1000);
-    at = cross1 - min(cross1, (uint32_t)back);
+    float vx = sxx - sx * sx / n;
+    if (vx <= 1e-6f || sxy <= 0) return INFINITY;
+    if (res) {
+        float a = sxy / vx, c = -a * sx / n;
+        for (int i = 0; i < n; i++) res[i] = y[i] - c - a * rise(s, t[i] - t0, ex[i], e0);
+    }
+    return max(0.0f, syy - sxy * sxy / vx);
+}
+
+bool Brew::onset(uint32_t& at, float& err) const {
+    at = cross1;
+    err = 1.0f;
+    uint32_t from = max(stepMs + 1000, cross1 > 3000 ? cross1 - 3000 : 0), to = cross2 ? cross2 : lastMs;
+    // The HX711 settles over four conversions, so each reading describes the load two conversions earlier.
+    float lag = scale.sampleRate() > 0 ? 2.0f / scale.sampleRate() : 0.2f;
+    static float t[BINS], y[BINS], ex[3][BINS];
+    int n = 0;
+    for (int k = 0; k < binCount; k++) {
+        const Bin& b = bins[(binHead + BINS - binCount + k) % BINS];
+        if ((int32_t)(b.ms - from) < 0 || (int32_t)(b.ms - to) > 0) continue;
+        t[n] = (int32_t)(b.ms - cross1) / 1000.0f - lag;
+        y[n] = b.w;
+        n++;
+    }
+    if (n < 8 || t[0] > -0.3f) return false;
+    float mean = 0;
+    for (int i = 0; i < n; i++) mean += y[i];
+    mean /= n;
+    for (int i = 0; i < n; i++) y[i] -= mean;
+    for (int r = 0; r < 3; r++)
+        for (int i = 0; i < n; i++) ex[r][i] = expf(-t[i] / TAU[r + 3]);
+    // Up to 3.2 s of rest before the rise, on a 20 ms grid.
+    const int STEPS = 165;
+    float best = INFINITY;
+    int bp = -1, bk = -1;
+    for (int s = 0; s < SHAPES; s++)
+        for (int k = 0; k < STEPS && t[0] + k * 0.02f <= 0.02f; k++) {
+            float e = misfit(s, t[0] + k * 0.02f, t, y, ex[max(0, s - 3)], n);
+            if (e < best) { best = e; bp = s; bk = k; }
+        }
+    if (bp < 0) return false;
+    float t0 = t[0] + bk * 0.02f;
+    // Neighbouring readings are not independent: the HX711 smooths over four conversions, the pump shakes
+    // the platform slowly, and no shape is exact. How much the leftovers follow each other says by how much.
+    static float res[BINS];
+    misfit(bp, t0, t, y, ex[max(0, bp - 3)], n, res);
+    float rr = 0, r1 = 0;
+    for (int i = 0; i < n; i++) {
+        rr += res[i] * res[i];
+        if (i) r1 += res[i] * res[i - 1];
+    }
+    float rho = rr > 0 ? constrain(r1 / rr, 0.0f, 0.9f) : 0;
+    float together = (1 + rho) / (1 - rho);
+    float limit = best + 4.0f * together * max(best / (n - 3), 1e-6f);
+    float lo = t0, hi = t0;
+    for (int s = 0; s < SHAPES; s++)
+        for (int k = 0; k < STEPS && t[0] + k * 0.02f <= 0.02f; k++)
+            if (misfit(s, t[0] + k * 0.02f, t, y, ex[max(0, s - 3)], n) <= limit) {
+                lo = min(lo, t[0] + k * 0.02f);
+                hi = max(hi, t[0] + k * 0.02f);
+            }
+    err = min(2.0f, max(lag / 2, (hi - lo) / 2));
+    if (t0 > 0) t0 = 0;
+    at = cross1 - (uint32_t)min((float)cross1, -t0 * 1000.0f);
     return true;
 }
 
