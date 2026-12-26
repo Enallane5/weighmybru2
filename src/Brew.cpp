@@ -235,7 +235,6 @@ void Brew::event(uint8_t type, uint8_t src, uint32_t ms, float value, uint8_t qu
 void Brew::trackOnset(float w, float q, uint32_t ms) {
     float prevW = lastWeight;
     if (!baseSet || fabsf(w - prevW) > STEP) stepMs = ms;
-    bin(scale.rawGrams(), ms);
     // A cup or a hand rings the platform for a few hundred ms.
     if (!baseSet || ms - stepMs < 1000) {
         base = w;
@@ -430,6 +429,7 @@ void Brew::watchPlatform(float& w, float q, uint32_t ms) {
 }
 
 void Brew::onReading(float w, float q, uint32_t ms) {
+    bin(scale.rawGrams(), ms);
     watchPlatform(w, q, ms);
     minSinceTare = min(minSinceTare, w);
     if (scale.overloaded() && recording() && !(flags & F_OVERLOAD)) {
@@ -802,6 +802,31 @@ void Brew::reset() {
     baseSet = false;
 }
 
+// A stream falling about 5 cm lands at about 1 m/s and pushes on the cup with flow x 0.1 s worth of weight.
+static const float IMPACT_S = 0.1f;
+
+// What is in the cup right now during a pour: a line through the last second of unfiltered readings,
+// which neither lags the flow like the filtered weight nor jumps with the pump's shaking like one reading,
+// carried forward by the HX711's settling delay, less the push of the stream landing.
+bool Brew::pourNow(float& w) const {
+    uint32_t now = millis();
+    float sx = 0, sy = 0, sxx = 0, sxy = 0;
+    int n = 0;
+    for (int k = 0; k < binCount; k++) {
+        const Bin& b = bins[(binHead + BINS - 1 - k) % BINS];
+        if (now - b.ms > 1000) break;
+        float x = -(float)(now - b.ms) / 1000.0f;
+        sx += x; sy += b.w; sxx += x * x; sxy += x * b.w;
+        n++;
+    }
+    if (n < 4) return false;
+    float vx = sxx - sx * sx / n;
+    if (vx <= 1e-6f) return false;
+    float slope = (sxy - sx * sy / n) / vx, lag = scale.sampleRate() > 0 ? 2.0f / scale.sampleRate() : 0.2f;
+    w = sy / n - slope * sx / n + slope * (lag - IMPACT_S);
+    return true;
+}
+
 void Brew::tare() {
     float w = lastWeight;
     // Beans in a dosing cup: a container was tared, 3-40 g went in, and nothing was lifted since.
@@ -812,6 +837,7 @@ void Brew::tare() {
         if (taredG >= 5.0f && taredG <= 300.0f && fabsf(taredG - dosingCupG) > 0.3f) dosingCupG = taredG;
         save();
     }
+    bool pouring = recording() && dropMs && pourNow(w);
     if (recording()) {
         if (dropMs) flags |= F_TARE_DURING;
         event(EV_TARE, SRC_NONE, millis(), w);
@@ -830,7 +856,8 @@ void Brew::tare() {
     dosing = false;
     settleW = 0;
     settleMs = millis();
-    scale.tare();
+    if (pouring) scale.tareTo(w);
+    else scale.tare();
     tareMs = millis();
     minSinceTare = 0;
     if (ph == COMPLETE || ph == ABORTED || ph == SETTLING) reset();

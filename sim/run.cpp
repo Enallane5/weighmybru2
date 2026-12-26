@@ -895,7 +895,7 @@ static std::map<std::string, Test> tests() {
         W.machineSwitch = false;
         run(8);
         r.m["error"] = fw_weight() - (W.liquid - atTare);
-        r.check(r.m["error"] > -0.1 && r.m["error"] < 1.0, "a tare during the pour settles on a moving reading when the load cell is wired backwards");
+        r.check(std::fabs(r.m["error"]) < 0.25, "a tare during the pour zeroes on the wrong weight when the load cell is wired backwards");
     };
 
     // Pump start from vibration. Off by default; set up the way a user would, from the jitter

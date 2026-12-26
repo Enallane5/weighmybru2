@@ -199,6 +199,7 @@ private:
     uint32_t binMs0 = 0;
     float binT = 0, binW = 0;
     void bin(float g, uint32_t ms);
+    bool pourNow(float& w) const;
 
     float doseG = 0, ratioSet = 2.0f, targetSet = 36.0f;
     uint32_t doseMs = 0;

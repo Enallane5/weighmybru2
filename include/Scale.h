@@ -35,6 +35,7 @@ public:
     void tare();
     void nudgeZero(float grams);  // move the zero by a hair, for drift
     void tare(uint8_t) { tare(); }
+    void tareTo(float grams);  // zero on this reading instead of the latest one, e.g. a line through a pour
     bool isTaring() const { return tareLeft > 0 || tarePending; }
     void calibrate(float knownGrams);
     bool isCalibrating() const { return calLeft > 0 || calPending > 0; }
@@ -98,6 +99,7 @@ private:
     uint32_t gapCount = 0, lastGap = 0;
 
     bool tarePending = false;
+    float tareGiven = NAN;
     int tareLeft = 0, tareN = 0;
     double tareSum = 0;
     long tareMin = 0, tareMax = 0;

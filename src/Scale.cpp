@@ -100,6 +100,12 @@ void Scale::tare() {
     if (isConnected) tarePending = true;
 }
 
+void Scale::tareTo(float grams) {
+    if (!isConnected) return;
+    tareGiven = grams;
+    tarePending = true;
+}
+
 // The load cell is rated 500 g, and a pinned HX711 means far past it.
 bool Scale::overloaded() const {
     return isConnected && (labs(lastRaw) >= 8300000 || fabs((lastRaw - zeroRaw) / calibrationFactor) > 500.0);
@@ -125,9 +131,12 @@ void Scale::cancelCalibration() {
 // Zero on the current reading straight away, then refine over ~0.5 s if nothing is moving.
 void Scale::startTare() {
     tarePending = false;
-    float w = currentWeight;
+    // Given a better zero than the shown weight, zero on it but move the shown weight down by what it
+    // showed, so a tare mid-pour starts from 0 and climbs instead of dipping below it while the filter catches up.
+    float w = isfinite(tareGiven) ? tareGiven : currentWeight;
+    tareGiven = NAN;
     offset += (double)w * calibrationFactor;
-    shiftReadings(-w);
+    shiftReadings(-currentWeight);
     tareN = tareLeft = fastRate() ? 32 : 5;
     tareSum = 0;
     tareMin = LONG_MAX;
