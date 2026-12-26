@@ -32,11 +32,20 @@ const Companion = (() => {
   const id = prefix => prefix + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   const find = (list, key) => data[list].find(x => x.id === key) || null;
 
+  // The scale and its shots know a recipe by number. Numbers are never reused, so deleting a recipe
+  // cannot hand its shots to another; recipes from before numbering keep their old list position.
+  function numberRecipes() {
+    data.recipes.forEach((r, i) => { if (!(r.n > 0)) r.n = i + 1; });
+    data.recipeN = Math.max(data.recipeN || 0, ...data.recipes.map(r => r.n));
+    return data;
+  }
+  const recipeNo = n => n > 0 ? data.recipes.find(r => r.n === n) || null : null;
+
   function load() {
     return fetch('/api/companion', {cache: 'no-store'}).then(r => r.ok ? r.json() : {}).catch(() => ({}))
       .then(saved => {
         data = saved && saved.v === 1 ? {...blank(), ...saved} : blank();
-        return data;
+        return numberRecipes();
       });
   }
 
@@ -56,12 +65,13 @@ const Companion = (() => {
 
   function recipe(r) {
     if (r.dose > 0 && r.yield > 0) r.ratio = Math.round(r.yield / r.dose * 100) / 100;
+    if (!(r.n > 0)) r.n = data.recipeN = (data.recipeN || 0) + 1;
     return upsert('recipes', r);
   }
 
   // What the scale needs to know for the next shot: the rest stays in the browser.
   function scaleSettings(r) {
-    const s = {recipe: data.recipes.indexOf(r) + 1};
+    const s = {recipe: r.n};
     if (r.dose > 0) s.dose = r.dose;
     if (r.yield > 0) s.target = r.yield;
     if (Number.isFinite(r.grind)) s.grind = r.grind;
@@ -111,7 +121,7 @@ const Companion = (() => {
 
   // The recipe and equipment a shot was made with: the scale's recipe number, grind and the browser's notes.
   function noteFor(sid, info) {
-    const r = info && info.recipe > 0 ? data.recipes[info.recipe - 1] : null;
+    const r = info ? recipeNo(info.recipe) : null;
     const base = r ? {coffee: r.coffee, machine: r.machine, grinder: r.grinder, basket: r.basket, tempC: r.tempC, target: r.yield, grind: r.grind}
       : {machine: data.machines[0] && data.machines[0].id, grinder: data.grinders[0] && data.grinders[0].id};
     if (info && typeof info.grind === 'number' && isFinite(info.grind)) base.grind = info.grind;
@@ -152,6 +162,7 @@ const Companion = (() => {
     const b = JSON.parse(text);
     if (b.kind !== 'weighmybru-backup' || b.v !== 1) throw new Error('Not a WeighMyBru backup');
     data = {...blank(), ...b.companion};
+    numberRecipes();
     const a = {...archive.all(), ...b.archive};
     localStorage.setItem(ARCHIVE, JSON.stringify(a));
     return data;
@@ -165,7 +176,7 @@ const Companion = (() => {
     return [cols.join(','), ...rows.map(r => cols.map(c => q(r[c])).join(','))].join('\n') + '\n';
   }
 
-  return {PRESETS, ULKA_E, get data() { return data; }, load, save, upsert, recipe, scaleSettings, note, beanAge, find,
+  return {PRESETS, ULKA_E, get data() { return data; }, load, save, upsert, recipe, recipeNo, scaleSettings, note, beanAge, find,
     archive, fetchShot, noteFor, analysed, ids, backup, restore, csv, blank};
 })();
 if (typeof module !== 'undefined') module.exports = Companion;

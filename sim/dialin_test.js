@@ -254,6 +254,11 @@ try {
   store['wmb-archive'] = '{}';
   Companion.restore(text);
   check('a backup brings the archive back', Companion.archive.all()[7] && Companion.data.recipes[0].name === 'House');
+  const b = Companion.recipe({name: 'Long', dose: 18, yield: 54}), c = Companion.recipe({name: 'Short', dose: 18, yield: 27});
+  Companion.data.recipes = Companion.data.recipes.filter(x => x !== b);
+  check('deleting a recipe leaves the others their numbers', Companion.recipeNo(3) === c && Companion.recipeNo(2) === null, Companion.data.recipes.map(x => x.n));
+  const d = Companion.recipe({name: 'New', dose: 18, yield: 36});
+  check('a deleted number is not reused', d.n === 4 && Companion.noteFor(1, {recipe: 3}).target === 27, d.n);
   let refused = false;
   try { Companion.restore('{"kind":"other"}'); } catch (_) { refused = true; }
   check('a file that is not a backup is refused', refused);

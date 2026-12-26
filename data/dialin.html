@@ -91,7 +91,7 @@ Promise.all([Companion.load(), get('/api/brew').catch(() => ({}))]).then(async (
 });
 const saveAll = () => Companion.save(shots.map(s => s.id)).then(() => toast('Saved'), e => toast('Not saved on the scale: ' + e));
 
-function recipeNow() { return brew.recipe > 0 ? D().recipes[brew.recipe - 1] || null : null; }
+function recipeNow() { return Companion.recipeNo(brew.recipe); }
 function renderAll() { renderNow(); renderTaste(); renderModel(); renderConsistency(); renderKit(); }
 
 function renderNow() {
@@ -99,16 +99,15 @@ function renderNow() {
   $('now').innerHTML = [['Recipe', r ? esc(r.name) : 'none chosen'], ['Coffee', coffee ? esc(coffee.name) + (coffee.roastDate ? ` · roasted ${Companion.beanAge(coffee, Date.now() / 1000)} days ago` : '') : '–'],
     ['Dose', fixed(brew.dose, 1, ' g')], ['Target', fixed(brew.target, 1, ' g')], ['Grind', num(brew.grind) && brew.grind >= 0 ? brew.grind : '–']]
     .map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
-  $('recipe').innerHTML = D().recipes.length ? D().recipes.map((r, i) => `<option value="${i}" ${brew.recipe === i + 1 ? 'selected' : ''}>${esc(r.name)}</option>`).join('') : '<option value="">Add a recipe below first</option>';
+  $('recipe').innerHTML = D().recipes.length ? D().recipes.map(r => `<option value="${r.id}" ${brew.recipe === r.n ? 'selected' : ''}>${esc(r.name)}</option>`).join('') : '<option value="">Add a recipe below first</option>';
 }
-$('use').onclick = () => {
-  const r = D().recipes[+$('recipe').value];
-  if (!r) return;
-  const s = Companion.scaleSettings(r), body = {recipe: s.recipe};
+function useRecipe(r) {
+  const s = r ? Companion.scaleSettings(r) : {recipe: 0}, body = {recipe: s.recipe};
   if (s.dose) { body.dose = s.dose; if (s.target) body.ratio = (s.target / s.dose).toFixed(2); } else if (s.target) body.target = s.target;
   if (num(s.grind)) body.grind = s.grind;
-  api('/api/brew', body).then(() => get('/api/brew')).then(b => { brew = b; renderNow(); renderModel(); toast('The scale will use ' + r.name); }, e => toast('Failed: ' + e));
-};
+  return api('/api/brew', body).then(() => get('/api/brew')).then(b => { brew = b; renderNow(); renderModel(); if (r) toast('The scale will use ' + r.name); }, e => toast('Failed: ' + e));
+}
+$('use').onclick = () => { const r = Companion.find('recipes', $('recipe').value); if (r) useRecipe(r); };
 
 // Taste: the dot across is sour to bitter (−5 to 5), up is weak to strong (−2 to 2).
 function setDot() { $('dot').style.left = (50 + taste.x * 9) + '%'; $('dot').style.top = (50 - taste.y * 22.5) + '%'; }
@@ -256,6 +255,7 @@ function editItem(list, id) {
     if (dlg.returnValue === 'delete') {
       if (!confirm('Delete ' + item.name + '?')) return;
       D()[list] = D()[list].filter(x => x.id !== id);
+      if (list === 'recipes' && brew.recipe === item.n) useRecipe(null);
     } else if (dlg.returnValue === 'ok') {
       const f = $('editForm').elements;
       for (const [k, , type] of FIELDS[list]) {
@@ -264,6 +264,8 @@ function editItem(list, id) {
       }
       if (list === 'machines') { item.basket = {name: item.basketName, grams: item.basketG}; delete item.basketName; delete item.basketG; }
       if (list === 'recipes') Companion.recipe(item); else Companion.upsert(list, item);
+      // An edit to the recipe the scale is using goes to the scale too.
+      if (list === 'recipes' && brew.recipe === item.n) useRecipe(item);
     } else return;
     saveAll();
     renderAll();

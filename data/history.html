@@ -83,7 +83,7 @@ async function readAll() {
 
 function visible() {
   const q = $('q').value.trim(), f = $('filter').value;
-  const cur = current && current.recipe > 0 ? Companion.data.recipes[current.recipe - 1] : null;
+  const cur = current ? Companion.recipeNo(current.recipe) : null;
   return rows.filter(r => {
     const a = done.get(r.id), note = a ? Companion.noteFor(r.id, a.info) : Companion.data.shots[r.id] || {};
     if (f === 'fav' && !note.favorite) return false;
