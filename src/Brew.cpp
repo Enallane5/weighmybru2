@@ -129,6 +129,7 @@ void Brew::run(const Command& c) {
     // Times from other tasks can be a little ahead of this loop's clock, or stale.
     uint32_t at = (int32_t)(now - c.at) >= 0 && now - c.at < 2000 ? c.at : now;
     bool autoStarted = running() && !(flags & (F_MANUAL | F_PUMP_START));
+    if (c.source == Command::PAD) pressMs = now;
     switch (c.type) {
     case Command::TARE: tare(); break;
     case Command::CALIBRATE: calibrate(c.value); break;
@@ -136,6 +137,9 @@ void Brew::run(const Command& c) {
     case Command::START:
     case Command::START_PUMP:
     case Command::BUTTON:
+        // A tap that began before the shot cleared itself was meant to clear it; lifting the
+        // finger can dip the platform enough to look like the cup coming off.
+        if (ph == READY && c.type == Command::BUTTON && clearedMs && (int32_t)(clearedMs - at) >= 0) break;
         if (ph == READY || (c.type != Command::BUTTON && !running())) {
             if (updating) break;
             if (ph != READY) reset();
@@ -445,7 +449,8 @@ void Brew::onReading(float w, float q, uint32_t ms) {
     case READY: {
         trackOnset(w, q, ms);
         // A tared cup sitting still, and the platform shaking past the level for 2 s.
-        if (vibOn && !updating && !dosing && !empty && fabsf(w) < 0.5f && ms - tareMs > 2000 && ms - settleMs > 1000) {
+        if (vibOn && !updating && !dosing && !empty && fabsf(w) < 0.5f && ms - tareMs > 2000 && ms - settleMs > 1000 &&
+            ms - pressMs > 2000) {
             float j = scale.shake();
             if (j > vibLevel && !vibSince) vibSince = ms;
             else if (j < 0.7f * vibLevel) vibSince = 0;
@@ -460,7 +465,7 @@ void Brew::onReading(float w, float q, uint32_t ms) {
         // Beans tipped into the dosing cup are done within a few seconds; flow into a cup that only
         // weighs the same keeps going, and the start is still taken from the onset fit.
         bool steady = !dosing || (cross1 && ms - cross1 > 6000);
-        if (autoOn && !updating && steady && cross2 && q >= 0.4f && ms - tareMs > 1500) {
+        if (autoOn && !updating && steady && cross2 && q >= 0.4f && ms - tareMs > 1500 && ms - pressMs > 1500) {
             uint32_t at;
             float err;
             onset(at, err);
@@ -497,7 +502,10 @@ void Brew::onReading(float w, float q, uint32_t ms) {
         break;
     case COMPLETE:
     case ABORTED:
-        if (w < finalG - CUP_OFF) reset();  // cup lifted
+        if (lifted(w < finalG - CUP_OFF && ms - pressMs > 1200, ms)) {
+            reset();
+            clearedMs = ms;
+        }
         break;
     }
     lastMs = ms;
@@ -526,12 +534,14 @@ void Brew::watchShot(float w, float q, uint32_t ms) {
         return;
     }
     // The highest weight of about the last second, since the reading takes a few samples to fall.
-    if (w >= hiW || ms - hiMs > 1000) {
+    // A finger pressing a pad, and the dip as it lets go, are not the cup.
+    bool finger = ms - pressMs < 1200;
+    if (w >= hiW || ms - hiMs > 1000 || finger) {
         hiW = w;
         hiMs = ms;
     }
     // Below where it rested before the shot: a finger on the pad lifting off is not the cup going.
-    if (w < hiW - CUP_OFF && w < startW - 2.0f) {
+    if (!finger && w < hiW - CUP_OFF && w < startW - 2.0f) {
         cupOffSince = ms;
         beforeCupOff = hiW;
         flags |= F_CUP_REMOVED;
@@ -597,6 +607,7 @@ void Brew::watchShot(float w, float q, uint32_t ms) {
 
 // After the flow: keep recording until the weight holds still, then take that as the yield.
 void Brew::settle(float w, float q, uint32_t ms) {
+    if (ms - pressMs < 1200) return;   // still ringing from the finger that stopped the timer
     float m = NAN;
     if (ringN) {
         float t[RING];
@@ -604,14 +615,16 @@ void Brew::settle(float w, float q, uint32_t ms) {
         std::sort(t, t + ringN);
         m = t[ringN / 2];
     }
-    if (ringN && w < m - CUP_OFF) {
+    if (lifted(ringN && w < m - CUP_OFF, ms)) {
         // Lifted before it settled: still good if the last second barely moved.
         bool still = flowEndMs && ringN >= 10 && range(10) <= 0.3f;
         finalG = m;
         finalize(still);
         reset();
+        clearedMs = ms;
         return;
     }
+    if (lowSince) return;   // keep what it weighed before it looked lifted
     if (ms >= ringNext) {
         ringNext = ms + 100;
         ring[ringHead] = w;
@@ -620,6 +633,12 @@ void Brew::settle(float w, float q, uint32_t ms) {
     }
     uint32_t since = flowEndMs ? flowEndMs : endMs;
     // Steady means barely moving over 1.5 s and no drift over the whole 2.4 s; a drop now and then is drift.
+    // Stopped by hand while it still ran: the flow end is still to come.
+    if (!flowEndMs) {
+        if (q >= FLOW_QUIET) quietSince = 0;
+        else if (!quietSince) quietSince = ms;
+        else if (ms - quietSince >= QUIET_MS) endFlow(quietSince - min(quietSince, scale.latencyMs()));
+    }
     if (ringN == RING && flowEndMs && ms - since >= 1000) {
         if (range(15) <= max(0.12f, 5 * scale.jitter()) && fabsf(slope(RING)) < 0.008f) {
             stableG = m;
@@ -701,7 +720,7 @@ void Brew::stopTimer(uint32_t at, uint8_t src) {
     smb.sendRelayOff();
     ph = SETTLING;
     if (!dropMs) {
-        finalG = lastWeight;
+        finalG = millis() - pressMs < 1200 ? min(lastWeight, startW) : lastWeight;   // not the finger
         finalize(true);
     }
 }
@@ -778,7 +797,19 @@ void Brew::abort(uint16_t why) {
     finalize(false);
 }
 
+bool Brew::lifted(bool low, uint32_t ms) {
+    if (!low) {
+        lowSince = 0;
+        return false;
+    }
+    if (!lowSince) lowSince = ms ? ms : 1;
+    if (ms - lowSince < 400) return false;
+    lowSince = 0;
+    return true;
+}
+
 void Brew::reset() {
+    lowSince = 0;
     if (running()) smb.sendRelayOff();
     if (ph == SETTLING) {
         float m = lastWeight;

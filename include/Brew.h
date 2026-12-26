@@ -184,6 +184,10 @@ private:
     uint8_t pumpOnSrc = SRC_NONE, pumpOffSrc = SRC_NONE;
     float pumpOffW = 0, dropErr = NAN;
     uint32_t lastMs = 0, quietSince = 0, slowSince = 0, tareMs = 0, stepMs = 0, lastReadingMs = 0;
+    uint32_t pressMs = 0;   // a finger on a pad presses on the platform too
+    uint32_t clearedMs = 0; // when a finished shot was cleared by the cup coming off
+    uint32_t lowSince = 0;  // the cup looks lifted; a finger leaving a pad dips it for a moment only
+    bool lifted(bool low, uint32_t ms);
     float lastWeight = 0, peak = 0;
     bool firstGram = false;
     uint32_t cupOffSince = 0, lastGaps = 0;

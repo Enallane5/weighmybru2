@@ -728,6 +728,66 @@ static std::map<std::string, Test> tests() {
         r.check(r.m["bar_reset"] == 0, "target bar left on after the timer was reset");
     };
 
+    // A tap to clear a shot that is still settling clears it, and never starts another one, even
+    // when lifting the finger dips the platform like a cup coming off.
+    T["tap_while_settling"] = [](Result& r) {
+        boot();
+        int started = 0, cleared = 0;
+        std::mt19937 rng(W.rng());
+        for (int i = 0; i < 6; i++) {
+            cupAndTare();
+            W.shot = profile(rng);
+            W.machineSwitch = true;
+            tap(PAD_TIMER);
+            runUntil([]() { return W.liquid > 30; }, 60);
+            W.machineSwitch = false;
+            runUntil([]() { return fw_phase() == 3; }, 10);
+            run(0.3 + 0.2 * i);
+            // The finger rocks off the platform before the pad lets go.
+            tap(PAD_TIMER, 0.25);
+            run(0.1);
+            W.extra -= 20;
+            run(0.15 + 0.03 * i);
+            W.extra += 20;
+            run(2);
+            started += fw_timer_running() || fw_phase() == 1 || fw_phase() == 2;
+            cleared += fw_phase() == 0;
+            W.cup = 0; W.liquid = 0;
+            run(2);
+        }
+        r.m["new_shots_started"] = started;
+        r.m["cleared"] = cleared;
+        r.check(started == 0, "a tap to clear started a new shot");
+        r.check(cleared == 6, "a tap didn't clear the settling shot");
+    };
+
+    // The finger that starts a shot rocks off the platform and dips it below the empty cup.
+    T["start_press_dip"] = [](Result& r) {
+        boot();
+        int manual = 0, timed = 0;
+        std::mt19937 rng(W.rng());
+        for (int i = 0; i < 5; i++) {
+            cupAndTare();
+            W.shot = profile(rng);
+            W.machineSwitch = true;
+            tap(PAD_TIMER, 0.25);
+            run(0.1);
+            W.extra -= 20;
+            run(0.15 + 0.03 * i);
+            W.extra += 20;
+            runUntil([]() { return W.liquid > 30; }, 60);
+            manual += (fw_flags() & 1) != 0;
+            timed += !std::isnan(fw_first_drop());
+            W.machineSwitch = false;
+            run(8);
+            W.cup = 0; W.liquid = 0;
+            run(3);
+        }
+        r.m["kept_manual"] = manual;
+        r.m["first_drop_timed"] = timed;
+        r.check(manual == 5 && timed == 5, "a dip from the starting finger cancelled the shot");
+    };
+
     T["battery_reading"] = [](Result& r) {
         W.batteryV = 3.95;
         boot();
