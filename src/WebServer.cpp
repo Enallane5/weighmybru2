@@ -967,6 +967,17 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     request->send(response);
   });
 
+  // Before /api/shot, which would otherwise take this path as well.
+  server.on("/api/shot/info", HTTP_GET, [&shots](AsyncWebServerRequest *request) {
+    uint32_t id = request->hasParam("id") ? request->getParam("id")->value().toInt() : 0;
+    String json;
+    if (!id || !shots.detailsJson(id, json)) {
+      request->send(404, "text/plain", "No details for this shot");
+      return;
+    }
+    request->send(200, "application/json", json);
+  });
+
   server.on("/api/shot", HTTP_GET, [&shots](AsyncWebServerRequest *request) {
     uint32_t id = request->hasParam("id") ? request->getParam("id")->value().toInt() : 0;
     String csv;

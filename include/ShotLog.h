@@ -68,6 +68,7 @@ public:
     bool shotCsv(uint32_t id, String& out) const;
     // Everything a version 2 file holds besides the samples; false for missing, damaged or older files.
     bool details(uint32_t id, Header& h) const;
+    bool detailsJson(uint32_t id, String& out) const;
 
     // Called from web handlers; the main loop does the work so files are only changed from one place.
     void requestRemove(uint32_t id) { pendingRemove = id; }

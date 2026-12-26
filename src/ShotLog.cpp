@@ -353,6 +353,63 @@ static void appendShot(String& out, const ShotLog::Entry& e, bool json, const St
     out += json ? "}" : "\n";
 }
 
+static void appendField(String& out, const char* name, float v, int decimals) {
+    char b[40];
+    if (isnan(v)) snprintf(b, sizeof b, ",\"%s\":null", name);
+    else snprintf(b, sizeof b, ",\"%s\":%.*f", name, decimals, v);
+    out += b;
+}
+
+static void appendMs(String& out, const char* name, int32_t ms) {
+    appendField(out, name, ms < 0 ? NAN : ms / 1000.0f, 2);
+}
+
+// Times are seconds after the timer start; events are [type, source, quality, seconds, value].
+bool ShotLog::detailsJson(uint32_t id, String& out) const {
+    Header h;
+    if (!details(id, h)) return false;
+    char b[96];
+    snprintf(b, sizeof b, "{\"id\":%lu,\"v\":%u,\"time\":%lu,\"flags\":%u,\"pump_on_src\":%u,\"pump_off_src\":%u",
+             (unsigned long)id, h.version, (unsigned long)h.time, h.flags, h.pumpOnSrc, h.pumpOffSrc);
+    out = b;
+    appendField(out, "seconds", h.durationMs / 1000.0f, 2);
+    appendField(out, "period", h.periodMs / 1000.0f, 3);
+    appendMs(out, "drop", h.dropMs);
+    appendMs(out, "pump_on", h.pumpOnMs);
+    appendMs(out, "pump_off", h.pumpOffMs);
+    appendMs(out, "cue", h.cueMs);
+    appendMs(out, "flow_end", h.flowEndMs);
+    appendMs(out, "settled", h.settledMs);
+    appendField(out, "yield", h.yield, 2);
+    appendField(out, "cue_w", h.cueW, 2);
+    appendField(out, "cue_flow", h.cueQ, 2);
+    appendField(out, "pump_off_w", h.pumpOffW, 2);
+    appendField(out, "peak_flow", h.peak, 2);
+    appendField(out, "avg_flow", h.avgFlow, 2);
+    appendField(out, "first_drop", h.firstDrop, 2);
+    appendField(out, "drop_err", h.dropErr, 2);
+    appendField(out, "dose", h.dose > 0 ? h.dose : NAN, 1);
+    appendField(out, "target", h.target > 0 ? h.target : NAN, 1);
+    appendField(out, "ratio", h.ratio, 2);
+    appendField(out, "lead", h.lead, 2);
+    appendField(out, "grind", h.grind10 >= 0 ? h.grind10 / 10.0f : NAN, 1);
+    appendField(out, "cal", h.calFactor, 2);
+    snprintf(b, sizeof b, ",\"recipe\":%u,\"machine\":%u,\"sps\":%u,\"firmware\":", h.recipe, h.machine, h.sps);
+    out += b;
+    char fw[sizeof h.firmware + 1] = {0};
+    memcpy(fw, h.firmware, sizeof h.firmware);
+    appendQuoted(out, fw, true);
+    out += ",\"events\":[";
+    for (int i = 0; i < h.nEvents && i < Brew::MAX_EVENTS; i++) {
+        const Brew::Event& e = h.ev[i];
+        if (isnan(e.value)) snprintf(b, sizeof b, "%s[%u,%u,%u,%.2f,null]", i ? "," : "", e.type, e.source, e.quality, e.ms / 1000.0f);
+        else snprintf(b, sizeof b, "%s[%u,%u,%u,%.2f,%.2f]", i ? "," : "", e.type, e.source, e.quality, e.ms / 1000.0f, e.value);
+        out += b;
+    }
+    out += "]}";
+    return true;
+}
+
 String ShotLog::listJson() const {
     String out = "[";
     Entry e;

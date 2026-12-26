@@ -29,6 +29,7 @@ static double nextTrace = 0;
 static double maxGap = 0;
 static unsigned long loops = 0;
 static std::function<void()> hook;
+static std::function<void()> probe;   // watches alongside a test's own hook
 
 static const int PAD_TARE = 4;
 static const int PAD_TIMER = 3;
@@ -42,6 +43,7 @@ static void loopOnce() {
     loops++;
     maxGap = std::max(maxGap, W.t - t0);
     if (hook) hook();
+    if (probe) probe();
     if (traceFile && W.t >= nextTrace) {
         nextTrace = W.t + 0.02;
         fprintf(traceFile, "%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%.3f\n", W.t, W.truth(), fw_weight(), W.flow + W.pourRate,
@@ -786,6 +788,50 @@ static std::map<std::string, Test> tests() {
         r.m["kept_manual"] = manual;
         r.m["first_drop_timed"] = timed;
         r.check(manual == 5 && timed == 5, "a dip from the starting finger cancelled the shot");
+    };
+
+    // Saved shots and the truth behind them, for the shot measurements to be checked against
+    // (sim/metrics_check.py); without METRICS_OUT it only checks that each shot's details are served.
+    T["metrics_export"] = [](Result& r) {
+        const char* dir = getenv("METRICS_OUT");
+        boot();
+        std::mt19937 rng(W.rng());
+        int served = 0;
+        for (int k = 0; k < 8; k++) {
+            cupAndTare();
+            std::vector<std::pair<double, double>> truth;
+            double next = 0;
+            probe = [&]() { if (W.t >= next) { truth.push_back({W.t, W.liquid}); next = W.t + 0.1; } };
+            ShotResult s = pullShot(profile(rng, k % 4 == 3), PRESS, BY_CUE, 36);
+            probe = nullptr;
+            W.cup = 0;   // saved once the cup comes off
+            W.liquid = 0;
+            run(4);
+            int code = 0;
+            std::string list, csv, info;
+            fw_web("GET", "/api/shots", "", code, list);
+            size_t at = list.find("\"id\":");
+            long id = at == std::string::npos ? 0 : atol(list.c_str() + at + 5);
+            bool ok = id && fw_web("GET", ("/api/shot?id=" + std::to_string(id)).c_str(), "", code, csv) && code == 200 &&
+                      fw_web("GET", ("/api/shot/info?id=" + std::to_string(id)).c_str(), "", code, info) && code == 200 &&
+                      info.find("\"events\":[[") != std::string::npos;
+            served += ok;
+            if (ok && dir) {
+                std::string base = std::string(dir) + "/" + std::to_string(k);
+                FILE* f = fopen((base + ".csv").c_str(), "w");
+                fputs(csv.c_str(), f); fclose(f);
+                f = fopen((base + ".json").c_str(), "w");
+                fputs(info.c_str(), f); fclose(f);
+                f = fopen((base + ".truth.json").c_str(), "w");
+                fprintf(f, "{\"timer0\":%.3f,\"pump_on\":%.3f,\"drop\":%.3f,\"pump_off\":%.3f,\"flow_end\":%.3f,\"curve\":[",
+                        s.timerStartAbs, s.pumpStart, s.firstDropTrue, s.pumpStop, s.flowEnd);
+                for (size_t i = 0; i < truth.size(); i++) fprintf(f, "%s[%.3f,%.3f]", i ? "," : "", truth[i].first, truth[i].second);
+                fputs("]}", f);
+                fclose(f);
+            }
+        }
+        r.m["served"] = served;
+        r.check(served == 8, "a saved shot's details were not served");
     };
 
     T["battery_reading"] = [](Result& r) {
