@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#151311">
+<title>WeighMyBru history</title>
+<link rel="icon" href="/favicon.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/">WeighMyBru</a>
+  <span id="count" class="muted"></span>
+</header>
+<main>
+  <div class="row">
+    <input id="q" type="search" placeholder="Search coffee, notes, grind" style="flex:1">
+    <select id="filter" style="width:auto">
+      <option value="">All shots</option><option value="fav">Favourites</option>
+      <option value="coffee">This coffee</option><option value="kit">This machine and grinder</option>
+    </select>
+  </div>
+
+  <section id="cmp" class="card" hidden>
+    <div class="row" style="margin-top:0"><b id="cmpN"></b>
+      <span class="seg" id="mode"><button data-m="time" class="on">Time</button><button data-m="drop">From drop</button><button data-m="weight">Cup weight</button><button data-m="share">% yield</button><button data-m="stage">Stage</button></span>
+      <button id="cmpClear" class="btn">Clear</button></div>
+    <canvas id="cmpTop" class="chart"></canvas>
+    <canvas id="cmpBot" class="chart"></canvas>
+    <p id="cmpHint" class="muted" style="font-size:13px"></p>
+    <table class="m" id="cmpTable"></table>
+  </section>
+
+  <div id="list" class="shots"></div>
+
+  <details>
+    <summary>Export, backup and import</summary>
+    <p class="muted">The scale keeps the last 50 shots. This browser keeps every shot it has opened, and your coffees and notes, until you clear its site data: download a backup now and then.</p>
+    <div class="row">
+      <button class="btn" id="expCsv">Measurements CSV</button>
+      <a class="btn" href="/api/shots.csv" download>Scale's shot list CSV</a>
+      <button class="btn" id="expJson">Backup (JSON)</button>
+      <label class="btn">Import backup<input type="file" id="imp" accept=".json" hidden></label>
+    </div>
+  </details>
+</main>
+
+<script src="/app.js"></script>
+<script src="/chart.js"></script>
+<script src="/metrics.js"></script>
+<script src="/companion.js"></script>
+<script src="/dialin.js"></script>
+<script src="/diagnostics.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const C = Chart.C, num = v => typeof v === 'number' && isFinite(v);
+let rows = [], done = new Map(), picked = [], mode = 'time', current = null;
+const when = t => t ? new Date(t * 1000).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'}) : '';
+const coffeeName = id => { const c = Companion.find('coffees', id); return c ? c.name : ''; };
+
+Companion.load().then(() => Companion.ids()).then(({live, old, list}) => {
+  const a = Companion.archive.all();
+  rows = list.map(s => ({...s, kept: false})).concat(old.map(id => {
+    const i = a[id].info || {};
+    return {id, time: i.time, yield: i.yield, seconds: i.seconds, dose: i.dose, first_drop: i.first_drop, kept: true};
+  }));
+  $('count').textContent = rows.length ? rows.length + ' shots' : '';
+  get('/api/brew').then(b => current = b).catch(() => {});
+  render();
+  readAll();
+});
+
+// Each shot's readings are fetched once and kept in this browser; then search and filters see everything.
+async function readAll() {
+  for (const r of rows) {
+    if (done.has(r.id)) continue;
+    try { const a = await Companion.analysed(r.id, r); if (a) done.set(r.id, a); } catch (_) {}
+    $('count').textContent = `${rows.length} shots` + (done.size < rows.length ? ` · reading ${done.size}/${rows.length}` : '');
+    if (done.size % 5 === 0 || done.size === rows.length) render();
+  }
+}
+
+function visible() {
+  const q = $('q').value.trim(), f = $('filter').value;
+  const cur = current && current.recipe > 0 ? Companion.data.recipes[current.recipe - 1] : null;
+  return rows.filter(r => {
+    const a = done.get(r.id), note = a ? Companion.noteFor(r.id, a.info) : Companion.data.shots[r.id] || {};
+    if (f === 'fav' && !note.favorite) return false;
+    if (f === 'coffee' && (!cur || note.coffee !== cur.coffee)) return false;
+    if (f === 'kit' && cur && (note.machine !== cur.machine || note.grinder !== cur.grinder)) return false;
+    if (!q) return true;
+    const hay = [coffeeName(note.coffee), note.notes, r.note, note.grind, r.yield && r.yield.toFixed(1)].join(' ').toLowerCase();
+    return q.toLowerCase().split(/\s+/).every(w => hay.includes(w));
+  });
+}
+
+function render() {
+  const open = [...document.querySelectorAll('.shot .more:not([hidden])')].map(e => +e.parentNode.dataset.id);
+  const ref = +localStorage.wmbRef;
+  const list = visible();
+  $('list').innerHTML = list.length ? list.map(r => {
+    const a = done.get(r.id), note = a ? Companion.noteFor(r.id, a.info) : Companion.data.shots[r.id] || {};
+    const flags = a ? Diagnostics.anomalies(a.m, {limits: Companion.data.limits}).map(x => x.kind) : [];
+    return `<div class="shot" data-id="${r.id}">
+      <div class="row" style="margin:0;flex-wrap:nowrap">
+        <input type="checkbox" class="pick" ${picked.includes(r.id) ? 'checked' : ''} aria-label="Compare">
+        <button class="sum" style="flex:1"><b>${fixed(r.yield, 1, ' g')}</b> in ${fixed(r.seconds, 0, ' s')}${r.dose ? ' · 1:' + (r.yield / r.dose).toFixed(2) : ''}${r.id === ref ? ' <span class="pill">reference</span>' : ''}
+          <small class="muted">${when(r.time) || '#' + r.id}${num(r.first_drop) ? ' · first drop ' + r.first_drop.toFixed(1) + ' s' : ''}${note.coffee ? ' · ' + esc(coffeeName(note.coffee)) : ''}${num(note.grind) ? ' · grind ' + note.grind : ''}${r.kept ? ' · kept in this browser' : ''}</small>
+          ${note.notes || r.note ? `<small class="said">${esc(note.notes || r.note)}</small>` : ''}
+          ${flags.map(k => `<span class="pill warn">${k}</span>`).join('')}</button>
+        <button class="star ${note.favorite ? 'on' : ''}" aria-label="Favourite">★</button>
+      </div>
+      <div class="more" hidden></div></div>`;
+  }).join('') : `<p class="muted">${rows.length ? 'No shots match.' : 'No shots yet.'}</p>`;
+  for (const id of open) { const el = document.querySelector(`.shot[data-id="${id}"]`); if (el) openShot(el); }
+}
+
+$('list').onclick = e => {
+  const el = e.target.closest('.shot');
+  if (!el) return;
+  const id = +el.dataset.id;
+  if (e.target.classList.contains('pick')) {
+    picked = e.target.checked ? [...picked, id] : picked.filter(x => x !== id);
+    compare();
+  } else if (e.target.classList.contains('star')) {
+    const n = Companion.note(id, {favorite: !(Companion.data.shots[id] || {}).favorite});
+    e.target.classList.toggle('on', n.favorite);
+    save();
+  } else if (e.target.closest('.sum')) {
+    const more = el.querySelector('.more');
+    if (more.hidden) openShot(el); else more.hidden = true;
+  }
+};
+$('q').oninput = render;
+$('filter').onchange = render;
+
+function marks(m) {
+  const at = t => m.events.find(e => e.type === t);
+  const out = [];
+  if (num(m.first_drop)) out.push({x: m.first_drop, label: 'first drop'});
+  for (const [t, label, color] of [[5, 'stop cue', C.stop], [6, 'pump off', C.ref], [8, 'flow end', C.ref]]) { const e = at(t); if (e) out.push({x: e.at, label, color}); }
+  return out;
+}
+
+function shotChart(canvas, a) {
+  const zero = a.m.basis === 'pump start' ? a.info.pump_on : 0, q = Metrics.flowSeries(a.csv.t, a.csv.w);
+  const t = a.csv.t.map(s => s - zero);
+  Chart.draw(canvas, {x: {label: 's from ' + a.m.basis, name: 'time', unit: ' s'}, y: {label: 'g'}, y2: {label: 'g/s', min: 0, max: Math.max(4, ...q.filter(num)) * 1.05},
+    series: [{name: 'weight', unit: ' g', color: C.weight, pts: t.map((s, i) => [s, a.csv.w[i]])},
+             {name: 'flow', unit: ' g/s', color: C.flow, axis: 'y2', pts: t.map((s, i) => [s, q[i]])}],
+    lines: num(a.m.target) ? [{y: a.m.target, label: 'target ' + a.m.target + ' g', color: '#6b5a45'}] : [], marks: marks(a.m)});
+}
+
+const ROWS = [['yield', 'Yield', ' g', 1], ['ratio', 'Ratio 1:', '', 2], ['target_off', 'Off target', ' g', 1], ['seconds', 'Time', ' s', 1],
+  ['active_seconds', 'Flowing', ' s', 1], ['first_drop', 'First drop', ' s', 1], ['finish', 'Reached target', ' s', 1], ['median_flow', 'Median flow', ' g/s', 2],
+  ['peak_flow', 'Peak flow', ' g/s', 2], ['min_flow', 'Lowest flow', ' g/s', 2], ['after_cue', 'After the stop cue', ' g', 1], ['drip', 'Drip after the pump', ' g', 1],
+  ['variability', 'Flow unsteadiness', '', 3]];
+const ALL = [['dose', 'Dose', ' g', 1], ['avg_flow', 'Average flow', ' g/s', 2], ['active_flow', 'Flow while flowing', ' g/s', 2], ['plateau_flow', 'Middle half flow', ' g/s', 2],
+  ['early_flow', 'First third flow', ' g/s', 2], ['middle_flow', 'Middle third flow', ' g/s', 2], ['late_flow', 'Last third flow', ' g/s', 2],
+  ['acceleration', 'Flow rise, first third', ' g/s²', 3], ['deceleration', 'Flow fall, last third', ' g/s²', 3], ['first_gram', 'First gram', ' s', 1],
+  ['drip_seconds', 'Drip time', ' s', 1], ['settle_seconds', 'Settling', ' s', 1]];
+const table = (m, list) => list.map(([k, name, unit, d]) => `<tr><td>${name}</td><td>${fixed(m[k], d, unit)}</td></tr>`).join('');
+
+function openShot(el) {
+  const id = +el.dataset.id, more = el.querySelector('.more');
+  more.hidden = false;
+  more.innerHTML = '<p class="muted">Reading…</p>';
+  Companion.analysed(id, rows.find(r => r.id === id)).then(a => {
+    if (!a) { more.innerHTML = '<p class="muted">This shot has no details saved.</p>'; return; }
+    done.set(id, a);
+    const m = a.m, note = a.note, ref = done.get(+localStorage.wmbRef), kept = (rows.find(r => r.id === id) || {}).kept;
+    const sim = ref && ref.id !== id ? Dialin.similarity(a, ref) : null;
+    const flags = Diagnostics.anomalies(m, {flow: Metrics.flowSeries(a.csv.t, a.csv.w).map((q, i) => ({t: a.csv.t[i] - (m.basis === 'pump start' ? a.info.pump_on : 0), q})), ref: ref && ref.m, sim, limits: Companion.data.limits});
+    const coffees = Companion.data.coffees;
+    more.innerHTML = `<canvas class="chart"></canvas>
+      ${m.basis !== 'pump start' ? '<p class="muted" style="font-size:13px">Times are from the timer start: the pump start was not known, so there is no first-drop delay or drip time.</p>' : ''}
+      ${flags.map(f => `<p class="flag">${esc(f.kind)}: ${esc(f.text)}</p>`).join('')}
+      ${sim && sim.score !== null ? `<p class="muted">Like the reference: <b>${sim.score}</b> of 100 (alike in what the scale measured, not in taste).</p>` : ''}
+      <table class="m">${table(m, ROWS)}</table>
+      <details style="padding:8px 0;background:none"><summary>All measurements</summary>
+        <table class="m">${table(m, ALL)}
+        ${Object.entries(m.to_grams).map(([g, s]) => `<tr><td>Time to ${g} g</td><td>${fixed(s, 1, ' s')}</td></tr>`).join('')}
+        ${Object.entries(m.to_target).map(([p, s]) => `<tr><td>Time to ${p}% of target</td><td>${fixed(s, 1, ' s')}</td></tr>`).join('')}
+        ${m.stages ? Object.entries(m.stages).map(([k, s]) => `<tr><td>Stage: ${k}</td><td>${fixed(s, 1, ' s')}</td></tr>`).join('') : ''}
+        <tr><td>Pump start known from</td><td>${m.pump_start}</td></tr><tr><td>Pump stop known from</td><td>${m.pump_stop}${m.drip_estimated ? ' (estimated)' : ''}</td></tr>
+        </table>
+        <p class="muted" style="font-size:13px">${m.events.map(e => `${fixed(e.at, 1, ' s')} ${['', 'timer start', 'pump on', 'first drop', 'first gram', 'stop cue', 'pump off', 'timer stop', 'flow end', 'settled', 'cup off', 'cup back', 'tare', 'bump', 'overload', 'abort', 'sensor gap', 'max time'][e.type] || e.type} (${e.source})`).join(' · ')}</p>
+      </details>
+      <div class="grid2">
+        <label>Coffee <select class="f-coffee"><option value="">–</option>${coffees.map(c => `<option value="${c.id}" ${c.id === note.coffee ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+        <label>Grind <input class="f-grind" type="number" step="0.1" value="${num(note.grind) ? note.grind : ''}"></label>
+      </div>
+      <label>Notes <input class="f-notes" maxlength="200" value="${esc(note.notes || '')}"></label>
+      <div class="row">
+        <button class="btn primary f-save">Save</button>
+        <button class="btn f-ref">${+localStorage.wmbRef === id ? 'Reference shot' : 'Use as reference'}</button>
+        <a class="btn" href="/dialin.html#taste-${id}">Taste</a>
+        ${kept ? '' : `<a class="btn" href="/api/shot?id=${id}" download="shot-${id}.csv">CSV</a><button class="btn danger f-del">Delete</button>`}
+      </div>`;
+    shotChart(more.querySelector('canvas'), a);
+    more.querySelector('.f-save').onclick = () => {
+      const g = parseFloat(more.querySelector('.f-grind').value);
+      const notes = more.querySelector('.f-notes').value.trim();
+      Companion.note(id, {coffee: more.querySelector('.f-coffee').value || null, grind: num(g) ? g : null, notes});
+      save().then(() => toast('Saved'));
+      if (!kept) api('/api/shot/note', {id, note: notes.slice(0, 120)}).catch(() => {});
+    };
+    more.querySelector('.f-ref').onclick = () => { localStorage.wmbRef = id; toast('Reference set'); render(); };
+    const del = more.querySelector('.f-del');
+    if (del) del.onclick = () => confirm('Delete this shot from the scale? This browser keeps its copy.') && api('/api/shot?id=' + id, null, 'DELETE').then(() => {
+      const r = rows.find(x => x.id === id);
+      if (r) r.kept = true;
+      render();
+    });
+  }).catch(e => { more.innerHTML = `<p class="muted">Could not read this shot (${esc(e)}).</p>`; });
+}
+
+const save = () => Companion.save(rows.map(r => r.id)).catch(e => toast('Not saved on the scale: ' + e));
+
+// Shots laid over each other. Time keeps every timing difference; the others line the shots up by the cup
+// weight, by the share of the final yield, or by stage (pre-infusion, ramp, main flow, tail, each scaled to 1),
+// which hides how long each took: the table keeps the times.
+document.querySelectorAll('#mode button').forEach(b => b.onclick = () => {
+  mode = b.dataset.m;
+  document.querySelectorAll('#mode button').forEach(x => x.classList.toggle('on', x === b));
+  compare();
+});
+$('cmpClear').onclick = () => { picked = []; document.querySelectorAll('.pick').forEach(c => c.checked = false); compare(); };
+
+function stageX(m, s) {
+  const st = m.stages;
+  if (!st || !num(m.first_drop)) return null;
+  const ends = [0, m.first_drop, m.first_drop + st.ramp, m.first_drop + st.ramp + st.main, m.first_drop + st.ramp + st.main + (st.tail || 0)];
+  for (let k = 1; k < ends.length; k++) if (s <= ends[k]) return k - 1 + (ends[k] > ends[k - 1] ? (s - ends[k - 1]) / (ends[k] - ends[k - 1]) : 1);
+  return null;
+}
+
+async function compare() {
+  $('cmp').hidden = picked.length < 2;
+  if (picked.length < 2) return;
+  const shots = (await Promise.all(picked.map(id => Companion.analysed(id)))).filter(Boolean);
+  $('cmpN').textContent = shots.length + ' shots';
+  const top = [], bot = [];
+  shots.forEach((a, k) => {
+    const color = C.series[k % C.series.length], zero = a.m.basis === 'pump start' ? a.info.pump_on : 0;
+    const t = a.csv.t.map(s => s - zero), q = Metrics.flowSeries(a.csv.t, a.csv.w), name = '#' + a.id;
+    let x;
+    if (mode === 'time') x = t;
+    else if (mode === 'drop') x = num(a.m.first_drop) || num(a.info.drop) ? t.map(s => s - (num(a.m.first_drop) ? a.m.first_drop : a.info.drop - zero)) : t.map(() => null);
+    else if (mode === 'stage') x = t.map(s => stageX(a.m, s));
+    if (mode === 'weight') {
+      top.push({name, color, pts: a.csv.w.map((g, i) => [g, t[i]]).filter(p => num(p[0]) && p[0] >= 0.3)});
+      bot.push({name, color, pts: Metrics.aligned(a.csv, a.info, 'weight')});
+    } else if (mode === 'share') {
+      top.push({name, color, pts: a.curve.map(p => [p[0] * 100, p[1]])});
+      bot.push({name, color, pts: a.curve.map(p => [p[0] * 100, p[2]])});
+    } else {
+      top.push({name, color, pts: x.map((v, i) => [v, a.csv.w[i]])});
+      bot.push({name, color, pts: x.map((v, i) => [v, q[i]])});
+    }
+  });
+  const X = {time: 's from pump or timer start', drop: 's from first drop', weight: 'g in the cup', share: '% of final yield', stage: 'pre-infusion · ramp · main · tail'}[mode];
+  const topY = mode === 'weight' || mode === 'share' ? 's' : 'g';
+  Chart.draw($('cmpTop'), {x: {label: X, name: mode === 'weight' ? 'g' : mode === 'share' ? '%' : 'x'}, y: {label: topY}, series: top.map(s => ({...s, unit: ' ' + topY, decimals: 1}))});
+  Chart.draw($('cmpBot'), {x: {label: X}, y: {label: 'g/s'}, series: bot.map(s => ({...s, unit: ' g/s'})), legend: false});
+  $('cmpHint').textContent = mode === 'stage' ? 'Each stage is stretched to the same width, so the times are in the table, not the chart.' : mode === 'share' ? 'Top: when each share of the yield was reached. Bottom: the flow at that point.' : '';
+  const ref = shots[0];
+  $('cmpTable').innerHTML = '<tr><td></td><td>yield</td><td>target at</td><td>first drop</td><td>median flow</td><td>like first</td></tr>' + shots.map((a, k) =>
+    `<tr><td style="color:${C.series[k % C.series.length]}">#${a.id}</td><td>${fixed(a.m.yield, 1)}</td><td>${fixed(a.m.finish, 1)}</td><td>${fixed(a.m.first_drop, 1)}</td><td>${fixed(a.m.median_flow, 2)}</td><td>${k ? fixed(Dialin.similarity(a, ref).score, 0) : '–'}</td></tr>`).join('');
+}
+
+const download = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); };
+$('expJson').onclick = () => download('weighmybru-backup.json', Companion.backup(), 'application/json');
+$('expCsv').onclick = async () => {
+  toast('Reading every shot…');
+  await readAll();
+  const out = rows.map(r => done.get(r.id)).filter(Boolean).map(a => {
+    const n = a.note, t = n.taste || {};
+    return {id: a.id, time: a.time ? new Date(a.time * 1000).toISOString() : '', coffee: coffeeName(n.coffee), recipe: a.info.recipe, dose: a.m.dose, yield: a.m.yield,
+      ratio: a.m.ratio, target_off: a.m.target_off, seconds: a.m.seconds, first_drop: a.m.first_drop, median_flow: a.m.median_flow, peak_flow: a.m.peak_flow,
+      drip: a.m.drip, grind: n.grind, sour: t.sour, bitter: t.bitter, strength: t.strength, sweet: t.sweet, body: t.body, astringent: t.astringent, overall: t.overall, notes: n.notes};
+  });
+  download('weighmybru-shots.csv', Companion.csv(out), 'text/csv');
+};
+$('imp').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  f.text().then(t => { Companion.restore(t); return save(); }).then(() => { toast('Backup restored'); location.reload(); }, err => toast(String(err.message || err)));
+};
+
+tabs('History');
+</script>
+</body>
+</html>

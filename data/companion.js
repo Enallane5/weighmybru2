@@ -91,17 +91,56 @@ const Companion = (() => {
     remove(id) { const a = this.all(); delete a[id]; localStorage.setItem(ARCHIVE, JSON.stringify(a)); },
   };
 
+  // Shots saved before the scale kept their details: only the list's summary is known, and no pump timing.
+  const fromSummary = s => s && {v: 1, time: s.time, yield: s.yield, seconds: s.seconds, dose: s.dose, target: s.target, drop: s.first_drop,
+    grind: s.grind, flags: s.flags, pump_on_src: 0, pump_off_src: 0, events: []};
+
   // A shot as the archive keeps it: what the scale saved, plus this browser's notes.
-  function fetchShot(sid) {
+  function fetchShot(sid, summary) {
     const have = archive.all()[sid];
-    if (have) return Promise.resolve(have);
+    if (have && have.info) return Promise.resolve(have);
     return Promise.all([
       fetch('/api/shot?id=' + sid).then(r => r.ok ? r.text() : Promise.reject(r.status)),
       fetch('/api/shot/info?id=' + sid).then(r => r.ok ? r.json() : null).catch(() => null),
     ]).then(([csv, info]) => {
-      const shot = {id: sid, csv, info};
+      const shot = {id: sid, csv, info: info || fromSummary(summary)};
       archive.put(sid, shot);
       return shot;
+    });
+  }
+
+  // The recipe and equipment a shot was made with: the scale's recipe number, grind and the browser's notes.
+  function noteFor(sid, info) {
+    const r = info && info.recipe > 0 ? data.recipes[info.recipe - 1] : null;
+    const base = r ? {coffee: r.coffee, machine: r.machine, grinder: r.grinder, basket: r.basket, tempC: r.tempC, target: r.yield, grind: r.grind}
+      : {machine: data.machines[0] && data.machines[0].id, grinder: data.grinders[0] && data.grinders[0].id};
+    if (info && typeof info.grind === 'number' && isFinite(info.grind)) base.grind = info.grind;
+    return {...base, ...(data.shots[sid] || {})};
+  }
+
+  // Everything the pages need about one shot, worked out once (needs Metrics).
+  const seen = new Map();
+  function analysed(sid, summary) {
+    if (seen.has(sid)) return Promise.resolve({...seen.get(sid), note: noteFor(sid, seen.get(sid).info)});
+    return fetchShot(sid, summary).then(s => {
+      if (!s.info) return null;
+      const t = Metrics.parseCsv(s.csv);
+      const a = {id: sid, time: s.info.time, info: s.info, csv: t, m: Metrics.compute(t, s.info),
+        curve: Metrics.aligned(t, s.info, 'share')};
+      seen.set(sid, a);
+      return {...a, note: noteFor(sid, s.info)};
+    });
+  }
+
+  // Ids the scale still has, newest first, then older ones only this browser kept.
+  function ids() {
+    return fetch('/api/shots', {cache: 'no-store'}).then(r => r.ok ? r.json() : []).catch(() => []).then(list => {
+      // A scale whose files were wiped numbers its shots from 1 again: a kept shot with the same number
+      // but another time is a different shot.
+      for (const s of list) { const k = archive.all()[s.id]; if (k && k.info && s.time && k.info.time && k.info.time !== s.time) archive.remove(s.id); }
+      const live = list.map(s => s.id), a = archive.all();
+      const old = Object.keys(a).map(Number).filter(k => !live.includes(k)).sort((x, y) => y - x);
+      return {live, old, list};
     });
   }
 
@@ -127,6 +166,6 @@ const Companion = (() => {
   }
 
   return {PRESETS, ULKA_E, get data() { return data; }, load, save, upsert, recipe, scaleSettings, note, beanAge, find,
-    archive, fetchShot, backup, restore, csv, blank};
+    archive, fetchShot, noteFor, analysed, ids, backup, restore, csv, blank};
 })();
 if (typeof module !== 'undefined') module.exports = Companion;

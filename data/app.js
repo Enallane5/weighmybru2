@@ -36,3 +36,15 @@ function toast(msg) {
   clearTimeout(t.timer);
   t.timer = setTimeout(() => t.className = '', 2500);
 }
+
+// The tab bar at the foot of every page.
+function tabs(here) {
+  const n = document.createElement('nav');
+  n.className = 'tabs';
+  n.innerHTML = [['/', 'Brew'], ['/history.html', 'History'], ['/dialin.html', 'Dial-in'], ['/checks.html', 'Checks'], ['/settings.html', 'Settings']]
+    .map(([href, name]) => `<a href="${href}"${name === here ? ' class="on" aria-current="page"' : ''}>${name}</a>`).join('');
+  document.body.appendChild(n);
+}
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const fixed = (v, d = 1, unit = '') => typeof v === 'number' && isFinite(v) ? v.toFixed(d) + unit : '–';

@@ -13,7 +13,6 @@
   <span class="brand">WeighMyBru</span>
   <span id="link" class="link off" title="Connection">connecting</span>
   <span id="battery" class="muted"></span>
-  <a class="icon" href="/settings.html" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm7.4-2.5.1-1-.1-1 2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3.3h-4l-.4 2.6c-.6.3-1.2.6-1.7 1l-2.5-1-2 3.5L6.5 11l-.1 1 .1 1-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5-2.1-1.6Z"/></svg></a>
 </header>
 
 <main>
@@ -36,17 +35,14 @@
   <p id="note" class="note"></p>
 
   <canvas id="graph" height="180" aria-label="Weight and flow over time"></canvas>
+  <p id="refNote" class="note" hidden></p>
 
   <section class="actions">
     <button id="tare" class="big">Tare</button>
     <button id="go" class="big primary">Start</button>
   </section>
 
-  <details id="history">
-    <summary>Shot history <span id="shotCount" class="muted"></span></summary>
-    <div id="shots" class="shots"></div>
-    <p class="row"><a class="btn" href="/api/shots.csv" download>Download all as CSV</a></p>
-  </details>
+  <a class="card last" id="last" href="/history.html" hidden></a>
 </main>
 
 <dialog id="editor">
@@ -62,9 +58,23 @@
 const $ = id => document.getElementById(id);
 const fmt = (v, d) => v == null || isNaN(v) ? '--' : (Math.abs(v) < 0.5 * 10 ** -d ? 0 : v).toFixed(d);
 let live = {}, brew = {}, lastState = -1, points = [], ghost = [], shots = {}, shotsSeen = -1, decimals = 1, cueSeen = false;
-const esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
 const shotPoints = id => fetch('/api/shot?id=' + id).then(r => r.ok ? r.text() : '').then(t => t.trim().split('\n').slice(1).map(l => l.split(',').map(Number)));
-const loadGhost = () => get('/api/shots').then(l => l.length ? shotPoints(l[0].id) : []).then(p => { ghost = p; draw(); }).catch(() => {});
+// Behind the live curve: the reference shot chosen in History, or else the last shot.
+function loadGhost() {
+  get('/api/shots').then(l => {
+    const ref = l.find(s => s.id === +localStorage.wmbRef);
+    const s = ref || l[0];
+    shots = Object.fromEntries(l.map(s => [s.id, s]));
+    lastShot(l[0]);
+    $('refNote').hidden = !s;
+    if (s) $('refNote').textContent = (ref ? 'Reference: ' : 'Last shot: ') + s.yield.toFixed(1) + ' g in ' + Math.round(s.seconds) + ' s';
+    return s ? shotPoints(s.id) : [];
+  }).then(p => { ghost = p; draw(); }).catch(() => {});
+}
+function lastShot(s) {
+  $('last').hidden = !s;
+  if (s) $('last').innerHTML = `<b>Last shot</b> ${s.yield.toFixed(1)} g in ${Math.round(s.seconds)} s${s.dose ? ' · 1:' + (s.yield / s.dose).toFixed(2) : ''}${s.first_drop != null ? ' · first drop ' + s.first_drop.toFixed(1) + ' s' : ''} <span class="muted">›</span>`;
+}
 
 // A phone only plays sound after a tap on the page, so the first tap anywhere unlocks it.
 let audio;
@@ -97,14 +107,14 @@ stream({
       const t = d.ms / 1000, last = points[points.length - 1];
       if (!last || t > last[0]) points.push([t, d.weight, d.flow]);
     }
-    if (d.state === 2 && lastState === 1) setTimeout(loadShots, 3000);
+    if (d.state === 2 && lastState === 1) setTimeout(loadGhost, 3000);
     lastState = d.state;
     live = d;
     render();
   },
   status(s) {
     $('battery').textContent = s.battery + '%' + (s.low ? ' low' : '');
-    if (s.shots !== shotsSeen) { shotsSeen = s.shots; $('shotCount').textContent = s.shots ? '(' + s.shots + ')' : ''; if ($('history').open) loadShots(); }
+    if (s.shots !== shotsSeen) { if (shotsSeen >= 0) loadGhost(); shotsSeen = s.shots; }
   },
   link(ok) { $('link').className = 'link ' + (ok ? 'on' : 'off'); $('link').textContent = ok ? 'live' : 'reconnecting'; $('readout').classList.toggle('stale', !ok); }
 });
@@ -149,6 +159,7 @@ function plot(c, points, target, ghost = []) {
   for (let t = 0; t <= tMax; t += 10) { g.beginPath(); g.moveTo(x(t), 10); g.lineTo(x(t), h - 20); g.stroke(); g.fillText(t + 's', x(t) - 8, h - 5); }
   g.fillText(Math.round(wMax) + 'g', 0, 14); g.fillText(fMax.toFixed(0) + 'g/s', w - 28, 14);
   if (target) { g.setLineDash([4, 4]); g.strokeStyle = '#6b5a45'; g.beginPath(); g.moveTo(x(0), yw(target)); g.lineTo(w - 30, yw(target)); g.stroke(); g.setLineDash([]); }
+  if (live.state && live.first_drop != null) { g.setLineDash([2, 3]); g.strokeStyle = '#b9b0a4'; g.beginPath(); g.moveTo(x(live.first_drop), 10); g.lineTo(x(live.first_drop), h - 20); g.stroke(); g.setLineDash([]); g.fillText('first drop', x(live.first_drop) + 3, 22); }
   const line = (pts, col, y, i, width) => { g.strokeStyle = col; g.lineWidth = width; g.beginPath(); pts.forEach((p, k) => k ? g.lineTo(x(p[0]), y(p[i])) : g.moveTo(x(p[0]), y(p[i]))); g.stroke(); };
   line(ghost, '#5fa8d340', yf, 2, 1.5);
   line(ghost, '#e0a95f50', yw, 1, 1.5);
@@ -179,33 +190,8 @@ function edit(title, html, save) {
   dlg.showModal();
 }
 
-$('history').ontoggle = () => $('history').open && loadShots();
-function loadShots() {
-  get('/api/shots').then(list => {
-    shots = Object.fromEntries(list.map(s => [s.id, s]));
-    $('shots').innerHTML = list.length ? list.map(s => `<div class="shot" id="shot${s.id}">
-      <button class="sum" onclick="openShot(${s.id})"><b>${s.yield.toFixed(1)} g</b> in ${Math.round(s.seconds)} s${s.dose ? ' · 1:' + (s.yield / s.dose).toFixed(2) : ''}
-      <small class="muted">${s.time ? new Date(s.time * 1000).toLocaleString([], {dateStyle: 'short', timeStyle: 'short'}) : '#' + s.id}${s.first_drop != null ? ' · first drop ' + s.first_drop.toFixed(1) + ' s' : ''} · ${s.avg_flow.toFixed(1)} g/s</small>
-      ${s.note ? `<small class="said">${esc(s.note)}</small>` : ''}</button>
-      <div class="more" hidden></div></div>`).join('') : '<p class="muted">No shots yet.</p>';
-  }).catch(() => {});
-}
-function openShot(id) {
-  const more = $('shot' + id).querySelector('.more'), s = shots[id];
-  more.hidden = !more.hidden;
-  if (more.hidden) return;
-  more.innerHTML = `<canvas height="140" aria-label="Shot graph"></canvas>
-    <input maxlength="120" placeholder="Note: taste, grind, beans" value="${esc(s.note || '')}">
-    <div class="row"><button class="btn" onclick="saveNote(${id})">Save note</button><a class="btn" href="/api/shot?id=${id}" download>CSV</a><button class="btn" onclick="delShot(${id})">Delete</button></div>`;
-  shotPoints(id).then(p => plot(more.querySelector('canvas'), p, s.target));
-}
-function saveNote(id) {
-  const note = $('shot' + id).querySelector('input').value.trim();
-  api('/api/shot/note', {id, note}).then(() => { toast('Note saved'); setTimeout(loadShots, 300); }, e => toast('Failed: ' + e));
-}
-function delShot(id) { if (confirm('Delete this shot?')) api('/api/shot?id=' + id, null, 'DELETE').then(() => setTimeout(loadShots, 300)); }
-
 addEventListener('resize', draw);
+tabs('Brew');
 render();
 loadGhost();
 </script>
