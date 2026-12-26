@@ -864,7 +864,7 @@ void Brew::tare() {
 }
 
 void Brew::beforeSleep() {
-    smb.sendRelayOff();
+    smb.linkDown();   // relay off, with time for the packet to leave before the radio stops
     if (recording()) abort(F_ABORTED);
 }
 

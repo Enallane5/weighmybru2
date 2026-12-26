@@ -111,7 +111,8 @@ void PowerManager::update() {
         }
     }
 
-    // Auto-sleep timer check
+    // Auto-sleep timer check; never in the middle of a shot or an update
+    if (brew && (brew->busy() || brew->isUpdating())) _autoSleepWindowStart = currentTime;
     if (_autoSleepEnabled && _autoSleepHasBaseline && !sleepCountdownActive) {
         if (currentTime - _autoSleepWindowStart >= (unsigned long)_autoSleepTime * 1000UL) {
             Serial.println("Auto-sleep: idle timeout reached - initiating sleep countdown");
@@ -145,6 +146,7 @@ void PowerManager::sleepNow() {
     pinMode(HX711_CLOCK_PIN, OUTPUT);
     digitalWrite(HX711_CLOCK_PIN, HIGH);
     gpio_hold_en((gpio_num_t)HX711_CLOCK_PIN);
+    gpio_deep_sleep_hold_en();
     // EXT1 needs less of the RTC domain powered than EXT0.
     esp_sleep_enable_ext1_wakeup(1ULL << sleepTouchPin, ESP_EXT1_WAKEUP_ANY_HIGH);
     esp_deep_sleep_start();
