@@ -112,3 +112,23 @@ static BenchTest learnerCompare("learner_compare", [](Result& r) {
     }
     r.check(r.m["habit_change_learner_shots_to_follow"] <= 6, "the learner is slow to follow a changed habit");
 });
+
+// A learner saved by the first layout loads with its leads; damaged or foreign blobs do not.
+static BenchTest learnerStore("learner_store", [](Result& r) {
+    StopLearner a;
+    for (float x : {1.1f, 1.2f, 1.3f}) a.add(x);
+    StopLearner::Store s = a.store();
+    s.version = 1;
+    StopLearner b;
+    r.check(b.load(&s, sizeof s - sizeof s.lastRefused), "the first layout does not load");
+    r.m["old_count"] = b.count();
+    r.m["old_estimate"] = b.estimate(0);
+    r.check(b.count() == 3 && fabsf(b.estimate(0) - 1.2f) < 1e-6f, "the first layout loads the wrong leads");
+    StopLearner c;
+    r.check(c.load(&a.store(), sizeof(StopLearner::Store)) && c.count() == 3, "the current layout does not load");
+    StopLearner::Store bad = a.store();
+    bad.obs[0] = 9.0f;
+    r.check(!c.load(&bad, sizeof bad), "a lead out of range was loaded");
+    r.check(!c.load(&s, sizeof s), "a first-layout version in the current size was loaded");
+    r.check(!c.load(&s, 3), "a short blob was loaded");
+});
