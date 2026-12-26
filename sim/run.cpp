@@ -2,6 +2,7 @@
 // usage: wmbsim <test> [--sps 10|80] [--seed n] [--trace file.csv] [--frames dir]
 #include "world.h"
 #include "adapter.h"
+#include "bench.h"
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
@@ -157,14 +158,10 @@ static ShotProfile profile(std::mt19937& rng, bool gusher = false) {
     return p;
 }
 
-struct Result {
-    bool pass = true;
-    std::string notes;
-    std::map<std::string, double> m;
-    void check(bool ok, const std::string& what) { if (!ok) { pass = false; notes += what + "; "; } }
-};
-
-using Test = std::function<void(Result&)>;
+std::map<std::string, Test>& benchTests() {
+    static std::map<std::string, Test> t;
+    return t;
+}
 
 static std::map<std::string, Test> tests() {
     std::map<std::string, Test> T;
@@ -1078,6 +1075,224 @@ static std::map<std::string, Test> tests() {
         r.m["ok"] = 1;
     };
 
+    // Regressions for the audit; each fails on the audited build.
+
+    // The yield is read once the cup has stopped dripping, not the moment the flow looks over.
+    T["final_yield"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        std::mt19937 rng(W.rng());
+        W.shot = profile(rng);
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        runUntil([]() { return W.liquid >= 34; }, 60);
+        W.machineSwitch = false;
+        run(6);
+        // The group head lets go a few last drops, well apart.
+        for (int i = 0; i < 8; i++) {
+            W.extra += 0.12;
+            run(1.8);
+        }
+        runUntil([]() { return fw_phase() >= 4; }, 60);
+        run(10);
+        double inCup = W.liquid + W.extra;
+        r.m["yield"] = fw_yield();
+        r.m["in_cup"] = inCup;
+        r.m["error"] = fw_yield() - inCup;
+        r.check(fw_phase() == 4, "shot never completed");
+        r.check(std::fabs(r.m["error"]) < 0.25, "final yield taken before the last drops landed");
+    };
+
+    // Pressing the timer just after the automatic start must not stop the shot.
+    T["late_press"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        std::mt19937 rng(W.rng());
+        W.shot = profile(rng);
+        W.machineSwitch = true;
+        runUntil([]() { return fw_timer_running(); }, 30);
+        run(0.6);
+        tap(PAD_TIMER);
+        run(4);
+        r.m["running_after_press"] = fw_timer_running();
+        r.m["start_err_s"] = (W.t - fw_timer()) - W.firstDrop;
+        r.check(fw_timer_running(), "a late press stopped a shot the automatic start had begun");
+        r.check(std::fabs(r.m["start_err_s"]) < 0.35, "timer moved off the first drops");
+    };
+
+    // A stop, reset and start sent together, as some apps do, end with a fresh shot running.
+    T["commands_in_order"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        fw_ble_start();
+        run(5);
+        fw_ble_stop();
+        fw_ble_reset();
+        fw_ble_start();
+        run(1);
+        r.m["running"] = fw_timer_running();
+        r.m["timer"] = fw_timer();
+        r.check(fw_timer_running() && fw_timer() < 1.5, "commands sent together ran out of order");
+    };
+
+    // Taking the cup away for good ends the shot with what was in it.
+    T["cup_removed"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        runUntil([]() { return W.liquid > 20; }, 40);
+        W.machineSwitch = false;
+        run(3);
+        double inCup = W.liquid;
+        W.cup = 0;
+        W.liquid = 0;
+        run(8);
+        r.m["yield"] = fw_yield();
+        r.m["in_cup"] = inCup;
+        r.m["timer_running"] = fw_timer_running();
+        r.check(!fw_timer_running(), "timer kept running with the cup gone");
+        r.check(std::fabs(fw_yield() - inCup) < 1.0, "yield taken after the cup came off");
+    };
+
+    // A choked puck that never drips must not hold the timer open.
+    T["choke"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        ShotProfile p;
+        p.fill = 1e6;
+        W.shot = p;
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        run(5);
+        r.m["running_at_5s"] = fw_timer_running();
+        W.machineSwitch = false;
+        run(120);
+        r.m["running_at_125s"] = fw_timer_running();
+        r.check(r.m["running_at_5s"] == 1, "timer did not start");
+        r.check(!fw_timer_running(), "a shot with no drops kept the timer running");
+    };
+
+    // Nor the battery guard: a flat cell during a choke still puts the scale to sleep.
+    T["choke_battery"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        ShotProfile p;
+        p.fill = 1e6;
+        W.shot = p;
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        run(3);
+        W.batteryV = 3.05;
+        double t0 = W.t;
+        try { run(85); } catch (std::exception&) {}
+        r.m["asleep"] = W.asleep;
+        r.m["after_s"] = W.t - t0;
+        r.check(W.asleep, "a choked shot kept a flat battery from shutting down");
+    };
+
+    // With the load cell gone mid-shot the timer stops and the pump relay goes off.
+    T["sensor_lost"] = [](Result& r) {
+        pairSmb();
+        boot();
+        W.smbPresent = true;
+        cupAndTare();
+        W.shot = ShotProfile();
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        runUntil([]() { return W.liquid > 10; }, 40);
+        r.m["relay_during"] = W.relay;
+        W.hx711Present = false;
+        run(5);
+        r.m["timer_running"] = fw_timer_running();
+        r.m["relay_after"] = W.relay;
+        r.check(r.m["relay_during"] == 1, "relay never switched on");
+        r.check(!fw_timer_running(), "the timer kept running with the load cell gone");
+        r.check(!W.relay, "pump relay left on with the load cell gone");
+    };
+
+    // A weight being pushed on while it is read must not become the calibration.
+    T["calibrate_unsteady"] = [](Result& r) {
+        boot();
+        int code;
+        std::string before, after;
+        fw_web("POST", "/api/brew", "hold_auto_tare=60", code, before);
+        fw_web_tare();
+        run(3);
+        fw_web("GET", "/api/calibrationfactor", "", code, before);
+        W.extra = 100;
+        run(2);
+        double t0 = W.t;
+        hook = [t0]() { W.extra = 100 + 3 * std::fabs(std::sin(6.0 * (W.t - t0))); };
+        fw_calibrate(100);
+        run(5);
+        hook = nullptr;
+        W.extra = 100;
+        fw_web("GET", "/api/calibrationfactor", "", code, after);
+        double f0 = atof(before.c_str()), f1 = atof(after.c_str());
+        r.m["factor_change_pct"] = 100 * (f1 - f0) / f0;
+        r.m["cal_state"] = fw_cal_state();
+        r.check(f0 != 0 && std::fabs(r.m["factor_change_pct"]) < 0.2, "calibrated on a weight that was being pushed");
+    };
+
+    // Switching WiFi off switches the pump relay off first, and ESP-NOW stops with it.
+    T["relay_wifi_off"] = [](Result& r) {
+        pairSmb();
+        boot();
+        W.smbPresent = true;
+        cupAndTare();
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        run(2);
+        r.m["relay_on"] = W.relay;
+        int code;
+        std::string reply;
+        fw_web("POST", "/api/wifi-toggle", "", code, reply);
+        run(3);
+        r.m["relay_after_wifi_off"] = W.relay;
+        r.m["sends_with_wifi_off"] = W.espNowSendsWifiOff;
+        r.check(r.m["relay_on"] == 1, "relay never switched on");
+        r.check(!W.relay, "WiFi went off with the pump relay on");
+        r.check(W.espNowSendsWifiOff == 0, "kept sending on ESP-NOW after WiFi went off");
+    };
+
+    // On a link that drops half its packets the relay still goes off after a stop.
+    T["relay_lossy"] = [](Result& r) {
+        pairSmb();
+        boot();
+        W.smbPresent = true;
+        cupAndTare();
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        run(1);
+        W.relay = true;
+        W.smbLoss = 0.5;
+        run(2);
+        fw_web_stop();
+        run(3);
+        r.m["relay_after_stop"] = W.relay;
+        r.m["off_packets"] = countRx(0x11);
+        r.check(!W.relay, "relay left on after a stop over a lossy link");
+    };
+
+    // ESP-NOW failing to start once must not leave the relay unreachable until a reboot.
+    T["smb_init_retry"] = [](Result& r) {
+        pairSmb();
+        W.espNowInitFails = 1;
+        boot();
+        W.smbPresent = true;
+        run(5);
+        cupAndTare();
+        W.machineSwitch = true;
+        tap(PAD_TIMER);
+        run(2);
+        r.m["inits"] = W.espNowInits;
+        r.m["relay"] = W.relay;
+        r.check(W.relay, "ESP-NOW never came back after a failed start");
+    };
+
+    for (auto& b : benchTests()) T[b.first] = b.second;
     return T;
 }
 

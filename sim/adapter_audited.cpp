@@ -1,0 +1,74 @@
+// The adapter as it was at the audited commit, frozen so the regression tests can be run against it.
+#include "adapter.h"
+#include "Scale.h"
+#include "FlowRate.h"
+#include "Brew.h"
+#include "ShotLog.h"
+#include "WebServer.h"
+
+extern Scale scale;
+extern FlowRate flowRate;
+extern Brew brew;
+extern ShotLog shotLog;
+
+float fw_weight() { return scale.getCurrentWeight(); }
+float fw_flow() { return flowRate.getFlowRate(); }
+double fw_timer() { return brew.seconds(); }
+bool fw_timer_running() { return brew.running(); }
+
+// The same calls the web and Bluetooth handlers make.
+void fw_web_start() { brew.request(Brew::REQ_START_PUMP); }
+void fw_web_stop() { brew.request(Brew::REQ_STOP); }
+void fw_web_tare() { brew.request(Brew::REQ_TARE); }
+void fw_ble_start() { brew.request(Brew::REQ_START); }
+void fw_ble_stop() { brew.request(Brew::REQ_STOP); }
+void fw_ble_reset() { brew.request(Brew::REQ_RESET); }
+void fw_calibrate(float known) { brew.requestCalibration(known); }
+
+float fw_dose() { return brew.dose() > 0 ? brew.dose() : NAN; }
+float fw_target() { return brew.target(); }
+float fw_ratio() { return brew.ratio(); }
+bool fw_cue() { return brew.cue(); }
+float fw_jitter() { return scale.jitter(); }
+double fw_first_drop() { return brew.firstDropSeconds(); }
+int fw_shot_count() { return shotLog.count(); }
+bool fw_summary() { return brew.state() == Brew::DONE; }
+void fw_set(const char*, float) {}
+// The audited build had three states and no phases: running is extracting, done is complete.
+int fw_phase() { return brew.state() == Brew::IDLE ? 0 : brew.state() == Brew::RUNNING ? 2 : 4; }
+float fw_yield() { return brew.yield(); }
+int fw_flags() { return -1; }
+void fw_mark_pump(bool) {}
+int fw_cal_state() { return -1; }
+long fw_commands_lost() { return -1; }
+void fw_pair_smb() {}
+
+#include "Display.h"
+#include "world.h"
+extern Display oledDisplay;
+bool fw_screen_matches() { return memcmp(oledDisplay.buffer(), W.frame.data(), 512) == 0; }
+float fw_shown_weight() { return oledDisplay.shownWeight(); }
+int fw_shown_decimals() { return oledDisplay.shownDecimals(); }
+bool fw_overload() { return scale.overloaded(); }
+
+#include <ESPAsyncWebServer.h>
+bool sim_http(const std::string&, const std::string&, const std::string&, const std::string&, AsyncWebServerResponse&);
+int fw_upload(const char* query, const std::vector<uint8_t>& file, std::string& reply) {
+    AsyncWebServerResponse r;
+    if (!sim_http_upload("/api/update", query, file, r)) return -1;
+    reply = r.body.c_str();
+    return r.code;
+}
+
+bool fw_web(const char* method, const char* path, const char* body, int& code, std::string& reply) {
+    AsyncWebServerResponse r;
+    std::string url = path, query;
+    if (size_t q = url.find('?'); q != std::string::npos) {
+        query = url.substr(q + 1);
+        url.resize(q);
+    }
+    if (!sim_http(method, url, query, body, r)) return false;
+    code = r.code;
+    reply = r.body.c_str();
+    return true;
+}

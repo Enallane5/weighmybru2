@@ -3,6 +3,7 @@
 
     python sim/simtest.py                    # current tree, development seeds
     python sim/simtest.py --variant stock    # the original upstream firmware, pinned below
+    python sim/simtest.py --variant audited  # the fork as it was audited, to show the regression tests catch it
     python sim/simtest.py --holdout          # seeds the thresholds were never tuned on
     python sim/simtest.py --only flow_step --trace
     python sim/simtest.py --sanitize         # undefined behaviour traps instead of passing silently
@@ -17,6 +18,9 @@ ROOT = Path(__file__).resolve().parent.parent
 SIM = ROOT / "sim"
 # The upstream commit this fork started from. Never a branch name: branches move.
 STOCK = "f1f3ab78156534528a8625b7e6510d96633f7a36"
+# The fork as it stood when it was audited, with the jitter work committed on top.
+AUDITED = "07274b138cb94aadc7fe11c26919bdc83e556866"
+PINNED = {"stock": STOCK, "audited": AUDITED}
 SKIP = {"WebServer.cpp", "BluetoothScale.cpp"}
 SEEDS = [1, 2, 3]
 HOLDOUT = [101, 102, 103, 104, 105]
@@ -50,24 +54,25 @@ def git(*args):
 
 
 def describe(variant):
-    if variant == "stock":
-        return STOCK
+    if variant in PINNED:
+        return PINNED[variant]
     dirty = git("status", "--porcelain", "--", "src", "include", "sim", "data")
     return git("rev-parse", "HEAD") + ("+uncommitted" if dirty else "")
 
 
 def sources(variant, work):
-    if variant == "stock":
-        tree = work / "stock"
+    if variant in PINNED:
+        sha = PINNED[variant]
+        tree = work / variant
         stamp = tree / ".sha"
-        if stamp.exists() and stamp.read_text() == STOCK:
+        if stamp.exists() and stamp.read_text() == sha:
             return tree
         shutil.rmtree(tree, ignore_errors=True)
         tree.mkdir(parents=True)
-        tar = subprocess.run(["git", "-C", str(ROOT), "archive", STOCK, "src", "include"],
+        tar = subprocess.run(["git", "-C", str(ROOT), "archive", sha, "src", "include"],
                              check=True, capture_output=True).stdout
         subprocess.run(["tar", "-x", "-C", str(tree)], input=tar, check=True)
-        stamp.write_text(STOCK)
+        stamp.write_text(sha)
         return tree
     return ROOT
 
@@ -86,7 +91,9 @@ def build(variant, work, sanitize):
     firmware = [p for p in sorted((tree / "src").glob("*.cpp")) if p.name not in skip]
     bench = [SIM / "world.cpp", SIM / "run.cpp", SIM / "wifi_model.cpp", SIM / f"adapter_{variant}.cpp"]
     if variant != "stock":
-        bench += [SIM / "web.cpp", *sorted((SIM / "bench").glob("*.cpp"))]
+        bench += [SIM / "web.cpp"]
+    if variant == "new":
+        bench += sorted((SIM / "bench").glob("*.cpp"))
     inc = [SIM / "hal", hdr, gfx, SIM]
     base = compiler() + ["-std=gnu++17", "-O2", "-g0", "-Wno-nullability-completeness", *QUIET, "-DARDUINO=10819",
                          "-DBOARD_SUPERMINI", "-DSIM", "-DWEIGHMYBRU_BUILD_NUMBER=1",
@@ -155,7 +162,7 @@ def run_one(exe, test, sps, seed, work, trace=False, frames=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--variant", default="new", choices=["new", "stock"])
+    ap.add_argument("--variant", default="new", choices=["new", "audited", "stock"])
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--seeds", nargs="*", type=int)
     ap.add_argument("--holdout", action="store_true", help="the holdout seeds instead of the development ones")
