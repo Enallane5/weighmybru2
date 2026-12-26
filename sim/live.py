@@ -263,7 +263,7 @@ def main():
     live = work / f"live_{variant}"
     live.mkdir(parents=True, exist_ok=True)
     # Run a copy so the tests can rebuild while the live scale is open.
-    exe = Path(shutil.copy(simtest.build(variant, work), live / "wmbsim_live.exe"))
+    exe = Path(shutil.copy(simtest.build(variant, work, False)[0], live / "wmbsim_live.exe"))
     sim = Sim(exe, live)
     sim.start()
     Handler.sim = sim
