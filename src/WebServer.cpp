@@ -8,6 +8,7 @@
 #include "Scale.h"
 #include "WiFiManager.h"
 #include <Preferences.h>
+#include <atomic>
 #include "FlowRate.h"
 #include "Calibration.h"
 #include "BluetoothScale.h"
@@ -186,9 +187,31 @@ static void endAsset() {
   asset = AssetJob();
 }
 
+// The browser's machines, grinders, coffees, recipes and shot notes, kept as the browser sends them.
+// The web task hands the text over and the main loop writes it, beside the old file and renamed over it.
+static const char* COMPANION = "/companion.json";
+static const size_t COMPANION_MAX = 24 * 1024;
+static String companionNext;
+static std::atomic<bool> companionWaiting{false};
+
+static void saveCompanion() {
+  if (!companionWaiting.load()) return;
+  File f = LittleFS.open("/companion.new", FILE_WRITE);
+  bool ok = f && f.print(companionNext) == companionNext.length();
+  if (f) f.close();
+  if (ok && !LittleFS.rename("/companion.new", COMPANION)) {
+    LittleFS.remove(COMPANION);
+    ok = LittleFS.rename("/companion.new", COMPANION);
+  }
+  if (!ok) LittleFS.remove("/companion.new");
+  companionNext = String();
+  companionWaiting.store(false);
+}
+
 void webLoop() {
   static uint32_t lastLive = 0, lastStatus = 0;
   uint32_t now = millis();
+  saveCompanion();
   if (job.owner && now - job.lastData > STALLED_MS) endJob();
   if (asset.owner && now - asset.lastData > STALLED_MS) endAsset();
   if (restartAt && (int32_t)(now - restartAt) >= 0 && !liveBrew->busy()) {
@@ -969,6 +992,34 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     AsyncWebServerResponse *response = request->beginResponse(200, "text/csv", shots.summaryCsv());
     response->addHeader("Content-Disposition", "attachment; filename=shots.csv");
     request->send(response);
+  });
+
+  server.on("/api/companion", HTTP_GET, [](AsyncWebServerRequest *request) {
+    if (LittleFS.exists(COMPANION)) request->send(LittleFS, COMPANION, "application/json");
+    else request->send(200, "application/json", "{}");
+  });
+
+  server.on("/api/companion", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (!request->hasParam("data", true)) {
+      request->send(400, "text/plain", "Missing 'data'");
+      return;
+    }
+    const String& data = request->getParam("data", true)->value();
+    if (data.length() > COMPANION_MAX || !data.startsWith("{") || !data.endsWith("}")) {
+      request->send(400, "text/plain", "Not a record the scale can keep");
+      return;
+    }
+    if (LittleFS.totalBytes() - LittleFS.usedBytes() < data.length() + 16 * 1024) {
+      request->send(507, "text/plain", "Not enough room on the scale");
+      return;
+    }
+    if (companionWaiting.load()) {
+      request->send(409, "text/plain", "Busy, try again");
+      return;
+    }
+    companionNext = data;
+    companionWaiting.store(true);
+    request->send(200, "text/plain", "Saved");
   });
 
   // Before /api/trace, which would otherwise take this path as well.

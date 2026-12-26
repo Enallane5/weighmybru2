@@ -164,6 +164,16 @@ static ShotProfile profile(std::mt19937& rng, bool gusher = false) {
 
 // One shot's first-drop time is plainly wrong only when it is neither close nor within two and a half times
 // the band the firmware gave; how good the times are overall is first_drop_accuracy's job.
+static std::string urlEncode(const std::string& s) {
+    std::string o;
+    char b[4];
+    for (unsigned char c : s) {
+        if (isalnum(c) || c == '-' || c == '_' || c == '.') o += c;
+        else { snprintf(b, sizeof b, "%%%02X", c); o += b; }
+    }
+    return o;
+}
+
 static double jsonNum(const std::string& s, const char* key) {
     size_t at = s.find(std::string("\"") + key + "\":");
     if (at == std::string::npos) return NAN;
@@ -958,6 +968,39 @@ static std::map<std::string, Test> tests() {
         r.m["replay_first_drop"] = p.firstDrop;
         r.check(p.shot && std::fabs(p.yield - yield0) < 0.3, "the replayed shot weighs differently");
         r.check(std::fabs(p.firstDrop - drop0) < 0.3, "the replayed shot finds its first drop elsewhere");
+    };
+
+    // The browser's records: kept whole, replaced whole, refused when they are not a record or too big,
+    // and never written by the web task itself.
+    T["companion_store"] = [](Result& r) {
+        boot();
+        std::string root = getenv("SIM_FS") ? getenv("SIM_FS") : "sim_fs";
+        auto saved = [&]() { std::ifstream f(root + "/companion.json", std::ios::binary); return std::string(std::istreambuf_iterator<char>(f), {}); };
+        int code;
+        std::string reply;
+        fw_web("GET", "/api/companion", "", code, reply);
+        r.check(code == 200, "no answer before anything was saved");
+        std::string a = "{\"v\":1,\"machines\":[{\"name\":\"Gaggia Classic & co\",\"opv\":null}],\"note\":\"50% \u00e9\"}";
+        fw_web("POST", "/api/companion", ("data=" + urlEncode(a)).c_str(), code, reply);
+        r.check(code == 200, "a record was refused");
+        bool notYet = saved() != a;
+        fw_web("POST", "/api/companion", ("data=" + urlEncode(a)).c_str(), code, reply);
+        r.check(code == 409, "a second record was taken before the first was written");
+        run(0.5);
+        r.check(notYet && saved() == a, "the record was not written as sent, or was written by the web task");
+        std::string b = "{\"v\":1,\"coffees\":[]}";
+        fw_web("POST", "/api/companion", ("data=" + urlEncode(b)).c_str(), code, reply);
+        run(0.5);
+        r.check(saved() == b, "a new record did not replace the old one");
+        fw_web("POST", "/api/companion", "data=not%20json", code, reply);
+        r.check(code == 400, "text that is not a record was taken");
+        std::string big = "{\"x\":\"" + std::string(25000, 'a') + "\"}";
+        fw_web("POST", "/api/companion", ("data=" + big).c_str(), code, reply);
+        r.check(code == 400, "an oversized record was taken");
+        run(0.5);
+        r.check(saved() == b, "a refused record changed what was kept");
+        fw_web("GET", "/api/companion", "", code, reply);
+        r.check(code == 200 && reply == "/companion.json", "the kept record is not served");
     };
 
     // Plays the trace named by SIM_REPLAY through the firmware (sim/replay.py).
