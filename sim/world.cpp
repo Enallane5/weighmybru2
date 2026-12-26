@@ -206,20 +206,30 @@ void sim_i2c(uint8_t addr, const uint8_t* d, size_t n) {
 // ---- ESP-NOW and the StopMyBru box ---------------------------------------
 
 static esp_now_recv_cb_t rxcb = nullptr;
+static esp_now_send_cb_t txcb = nullptr;
 esp_err_t esp_now_init() {
     if (WiFi.getMode() == WIFI_OFF) throw std::runtime_error("esp_now_init without WiFi");
+    if (W.espNowInitFails > 0) { W.espNowInitFails--; return ESP_FAIL; }
     W.espNowUp = true;
+    W.espNowInits++;
     return ESP_OK;
 }
+esp_err_t esp_now_deinit() { W.espNowUp = false; return ESP_OK; }
 esp_err_t esp_now_register_recv_cb(esp_now_recv_cb_t cb) { rxcb = cb; return ESP_OK; }
+esp_err_t esp_now_register_send_cb(esp_now_send_cb_t cb) { txcb = cb; return ESP_OK; }
+esp_err_t esp_now_unregister_recv_cb() { rxcb = nullptr; return ESP_OK; }
+esp_err_t esp_now_unregister_send_cb() { txcb = nullptr; return ESP_OK; }
 esp_err_t esp_now_add_peer(const esp_now_peer_info_t*) { return ESP_OK; }
 esp_err_t esp_now_del_peer(const uint8_t*) { return ESP_OK; }
 bool esp_now_is_peer_exist(const uint8_t*) { return true; }
 esp_err_t esp_now_send(const uint8_t*, const uint8_t* data, size_t len) {
-    if (!len) return ESP_FAIL;
+    if (!len || !W.espNowUp) return ESP_FAIL;
+    if (WiFi.getMode() == WIFI_OFF) { W.espNowSendsWifiOff++; return ESP_FAIL; }
     uint8_t type = data[0];
     W.smbRx.push_back({W.t, type});
-    if (!W.smbPresent) return ESP_OK;
+    bool lost = W.smbLoss > 0 && std::uniform_real_distribution<double>(0, 1)(W.rng) < W.smbLoss;
+    if (txcb) txcb(nullptr, W.smbPresent && !lost ? ESP_NOW_SEND_SUCCESS : ESP_NOW_SEND_FAIL);
+    if (!W.smbPresent || lost) return ESP_OK;
     switch (type) {
     case PKT_RELAY_ON: W.relay = true; break;
     case PKT_RELAY_OFF: W.relay = false; break;

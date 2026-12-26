@@ -35,6 +35,7 @@ String scanWiFiNetworks(); // Networks as JSON, or "" while a background scan ru
 bool isWiFiEnabled(); // Check if WiFi is currently enabled
 void enableWiFi(); // Enable WiFi and restore previous mode
 void disableWiFi(); // Disable WiFi completely to save battery
+void setWiFiOffHook(void (*fn)()); // runs before the radio goes off
 void toggleWiFi(); // Toggle WiFi on/off
 bool loadWiFiEnabledState(); // Load WiFi enabled state from preferences
 void saveWiFiEnabledState(bool enabled); // Save WiFi enabled state to preferences

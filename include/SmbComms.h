@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <esp_now.h>
 #include "espnow_protocol.h"
+#include "Guard.h"
 
 // ============================================================
 // SmbPairingState — FSM states for WMB side of the pairing
@@ -32,6 +33,9 @@ public:
 
     // Call once in setup(), after WiFi is initialised
     void begin();
+    // Before WiFi goes off: relay off, then ESP-NOW down. It comes back by itself once WiFi is on.
+    void linkDown();
+    bool linkUp() const { return _linkUp; }
 
     // Drive state machine — call from every loop() iteration
     void update();
@@ -42,9 +46,18 @@ public:
     // Clear stored pairing and stop all comms
     void unpair();
 
+    // From the web task: done in the next update().
+    void requestPairing();
+    void requestUnpair();
+    void requestConfig(float setpoint, bool invert);
+
     // ---- Relay commands ----
+    // A delivered packet only means the box's radio heard it, not that the relay switched.
     void sendRelayOn();
     void sendRelayOff();
+    // Last relay command: 0 none, 1 sent, 2 heard by the box, 3 not heard after retries.
+    uint8_t relayOffStatus() const;
+    uint32_t sendFailures() const;
 
     // ---- Data commands ----
     // Should be called every 50ms while paired (piggyback on weight loop)
@@ -79,7 +92,29 @@ private:
     bool            _hasPairedMac     = false;
     bool            _peerRegistered   = false;
     bool            _linkUp           = false;
+    unsigned long   _nextLinkTry      = 0;
+    uint8_t         _linkTries        = 0;
     void            startLink();
+
+    // Relay off is sent again until the box's radio acknowledges it.
+    bool            _offWanted        = false;
+    uint8_t         _offTries         = 0;
+    unsigned long   _offSentAt        = 0;
+    uint8_t         _offStatus        = 0;
+    void            transmitOff();
+
+    // Filled by the radio task, emptied by update().
+    mutable Guard   _lock;
+    struct Rx { uint8_t mac[6]; uint8_t data[32]; uint8_t len; };
+    Rx              _rx[4];
+    uint8_t         _rxCount          = 0;
+    bool            _lastSendOk       = true;
+    bool            _sendDone         = false;
+    uint32_t        _failures         = 0;
+    bool            _wantPair = false, _wantUnpair = false, _wantConfig = false;
+    float           _wantSetpoint = 0;
+    bool            _wantInvert = false;
+    static void onSent(const uint8_t* mac, esp_now_send_status_t status);
 
     // Pairing broadcast timing
     unsigned long   _pairingStartTime  = 0;

@@ -21,13 +21,18 @@ void SmbComms::begin() {
 // ESP-NOW runs on the WiFi driver and panics if started without it, so with
 // WiFi switched off the link waits until WiFi is turned on.
 void SmbComms::startLink() {
-    if (_linkUp || WiFi.getMode() == WIFI_OFF) return;
-    _linkUp = true;
+    if (_linkUp || WiFi.getMode() == WIFI_OFF || (long)(millis() - _nextLinkTry) < 0) return;
     if (esp_now_init() != ESP_OK) {
+        // Try again later, backing off to once a minute.
+        _linkTries = min<uint8_t>(_linkTries + 1, 6);
+        _nextLinkTry = millis() + (1000UL << _linkTries);
         Serial.println("SMB ESP-NOW: init FAILED");
         return;
     }
+    _linkUp = true;
+    _linkTries = 0;
     esp_now_register_recv_cb(SmbComms::onReceive);
+    esp_now_register_send_cb(SmbComms::onSent);
     Serial.println("SMB ESP-NOW: Initialized");
 
     if (_hasPairedMac) {
@@ -47,9 +52,99 @@ void SmbComms::startLink() {
     }
 }
 
+void SmbComms::linkDown() {
+    if (!_linkUp) return;
+    sendRelayOff();
+    delay(20);  // let the packet leave before the radio stops
+    esp_now_unregister_recv_cb();
+    esp_now_unregister_send_cb();
+    esp_now_deinit();
+    _linkUp = false;
+    _peerRegistered = false;
+    if (_state != SmbPairingState::IDLE) _state = SmbPairingState::IDLE;
+    _offWanted = false;
+}
+
+void SmbComms::requestPairing() {
+    Hold h(_lock);
+    _wantPair = true;
+}
+
+void SmbComms::requestUnpair() {
+    Hold h(_lock);
+    _wantUnpair = true;
+}
+
+void SmbComms::requestConfig(float setpoint, bool invert) {
+    Hold h(_lock);
+    _wantConfig = true;
+    _wantSetpoint = setpoint;
+    _wantInvert = invert;
+}
+
+uint8_t SmbComms::relayOffStatus() const { return _offStatus; }
+
+uint32_t SmbComms::sendFailures() const {
+    Hold h(_lock);
+    return _failures;
+}
+
+void SmbComms::onSent(const uint8_t*, esp_now_send_status_t status) {
+    if (!_instance) return;
+    Hold h(_instance->_lock);
+    _instance->_sendDone = true;
+    _instance->_lastSendOk = status == ESP_NOW_SEND_SUCCESS;
+    if (!_instance->_lastSendOk) _instance->_failures++;
+}
+
 // ============================================================
 void SmbComms::update() {
     if (!_linkUp) startLink();
+
+    Rx rx[4];
+    uint8_t n;
+    bool pair, unpairNow, config, sent, ok;
+    float sp;
+    bool inv;
+    {
+        Hold h(_lock);
+        n = _rxCount;
+        memcpy(rx, _rx, sizeof rx);
+        _rxCount = 0;
+        pair = _wantPair;
+        unpairNow = _wantUnpair;
+        config = _wantConfig;
+        sp = _wantSetpoint;
+        inv = _wantInvert;
+        _wantPair = _wantUnpair = _wantConfig = false;
+        sent = _sendDone;
+        ok = _lastSendOk;
+        _sendDone = false;
+    }
+    for (int i = 0; i < n; i++) handleRecv(rx[i].mac, rx[i].data, rx[i].len);
+    if (unpairNow) unpair();
+    if (pair) startPairing();
+    if (config) {
+        _setpoint = sp;
+        _invert = inv;
+        saveToNVS();
+        sendConfig(_setpoint, _invert);
+    }
+
+    if (_offWanted) {
+        if (sent && ok && millis() - _offSentAt < 200) {
+            _offWanted = false;
+            _offStatus = 2;
+        } else if (millis() - _offSentAt >= 150) {
+            if (_offTries >= 10) {
+                _offWanted = false;
+                _offStatus = 3;
+                Serial.println("SMB ESP-NOW: RELAY_OFF not acknowledged");
+            } else {
+                transmitOff();
+            }
+        }
+    }
     if (_state != SmbPairingState::BROADCASTING) return;
 
     unsigned long now = millis();
@@ -86,6 +181,7 @@ void SmbComms::update() {
 
 // ============================================================
 void SmbComms::startPairing() {
+    sendRelayOff();
     // Remove any existing peer before starting a new pairing
     if (_hasPairedMac && _peerRegistered) {
         removePeer(_smbMac);
@@ -103,6 +199,7 @@ void SmbComms::startPairing() {
 // ============================================================
 void SmbComms::unpair() {
     Serial.println("SMB ESP-NOW: Unpairing");
+    sendRelayOff();
     if (_peerRegistered) {
         removePeer(_smbMac);
         _peerRegistered = false;
@@ -121,23 +218,41 @@ void SmbComms::unpair() {
 // ============================================================
 void SmbComms::sendRelayOn() {
     if (!_peerRegistered || _state != SmbPairingState::PAIRED) return;
+    _offWanted = false;
     PktRelayCmd pkt;
     pkt.type = PKT_RELAY_ON;
-    esp_now_send(_smbMac, reinterpret_cast<const uint8_t*>(&pkt), sizeof(pkt));
-    Serial.println("SMB ESP-NOW: RELAY_ON sent");
+    esp_err_t err = esp_now_send(_smbMac, reinterpret_cast<const uint8_t*>(&pkt), sizeof(pkt));
+    Serial.printf("SMB ESP-NOW: RELAY_ON %s\n", err == ESP_OK ? "sent" : "send failed");
 }
 
 void SmbComms::sendRelayOff() {
     if (!_peerRegistered || _state != SmbPairingState::PAIRED) return;
+    _offWanted = true;
+    _offTries = 0;
+    transmitOff();
+}
+
+void SmbComms::transmitOff() {
     PktRelayCmd pkt;
     pkt.type = PKT_RELAY_OFF;
-    esp_now_send(_smbMac, reinterpret_cast<const uint8_t*>(&pkt), sizeof(pkt));
-    Serial.println("SMB ESP-NOW: RELAY_OFF sent");
+    {
+        Hold h(_lock);
+        _sendDone = false;
+    }
+    esp_err_t err = esp_now_send(_smbMac, reinterpret_cast<const uint8_t*>(&pkt), sizeof(pkt));
+    _offSentAt = millis();
+    _offTries++;
+    _offStatus = 1;
+    if (err != ESP_OK) {
+        Hold h(_lock);
+        _failures++;
+    }
+    if (_offTries == 1) Serial.printf("SMB ESP-NOW: RELAY_OFF %s\n", err == ESP_OK ? "sent" : "send failed");
 }
 
 // ============================================================
 void SmbComms::sendWeightUpdate(float weight) {
-    if (!_peerRegistered || _state != SmbPairingState::PAIRED) return;
+    if (!_peerRegistered || _state != SmbPairingState::PAIRED || _offWanted) return;
     PktWeightUpdate pkt;
     pkt.type   = PKT_WEIGHT_UPDATE;
     pkt.weight = weight;
@@ -174,9 +289,13 @@ void SmbComms::setInvert(bool invert) {
 // Static ESP-NOW receive callback (WiFi driver task)
 // ============================================================
 void SmbComms::onReceive(const uint8_t* mac, const uint8_t* data, int len) {
-    if (_instance) {
-        _instance->handleRecv(mac, data, len);
-    }
+    if (!_instance || len < 1 || len > 32) return;
+    Hold h(_instance->_lock);
+    if (_instance->_rxCount >= 4) return;
+    Rx& r = _instance->_rx[_instance->_rxCount++];
+    memcpy(r.mac, mac, 6);
+    memcpy(r.data, data, len);
+    r.len = (uint8_t)len;
 }
 
 void SmbComms::handleRecv(const uint8_t* mac, const uint8_t* data, int len) {
@@ -282,6 +401,7 @@ void SmbComms::loadFromNVS() {
             if (n != 6) _hasPairedMac = false;
         }
         _setpoint = prefs.getFloat("setpoint", 36.0f);
+        if (!(_setpoint > 0 && _setpoint < 2000)) _setpoint = 36.0f;
         _invert   = prefs.getBool ("invert",   false);
         prefs.end();
     }

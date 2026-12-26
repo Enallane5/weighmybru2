@@ -34,6 +34,10 @@ struct World {
     bool radioStarted = false;      // Bluetooth or WiFi has been switched on
     bool wifiStarted = false;
     bool espNowUp = false;
+    int espNowInitFails = 0;        // the next n esp_now_init calls fail
+    int espNowInits = 0;
+    int espNowSendsWifiOff = 0;     // sends tried after WiFi went off, which the real driver refuses
+    double smbLoss = 0;             // chance a packet to the relay box is lost
     bool bleConnected = false;
 
     // things on the platform

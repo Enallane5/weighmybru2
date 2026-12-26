@@ -89,7 +89,6 @@ static bool wifiEnabledCached = false;
 static wifi_mode_t previousWiFiMode = WIFI_OFF; // Store previous mode when disabling WiFi
 
 unsigned long startAttemptTime = 0;
-const unsigned long timeout = 10000; // 10 seconds
 
 void checkFilesystemStatus() {
     if (filesystemChecked) {
@@ -1002,8 +1001,12 @@ void enableWiFi() {
     Serial.println("WiFi enabled");
 }
 
+static void (*wifiOffHook)() = nullptr;
+void setWiFiOffHook(void (*fn)()) { wifiOffHook = fn; }
+
 void disableWiFi() {
     Serial.println("Disabling WiFi to save battery...");
+    if (wifiOffHook) wifiOffHook();
     
     // Stop web server first to prevent TCP/IP stack issues
     stopWebServer();
