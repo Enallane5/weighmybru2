@@ -134,8 +134,13 @@ const Metrics = (() => {
     const end = num(flowEnd) ? flowEnd : num(pumpOff) ? pumpOff : last;
     const q = flowSeries(t, w);
     const span = num(drop) && end > drop ? end - drop : null;
-    // While the pump ran: the drip after it stops is not the extraction.
-    const pumped = num(pumpOff) ? Math.min(pumpOff, end) : end;
+    // While the pump ran: the drip after it stops is not the extraction. When the stop is not known, the main
+    // flow is taken to end where it last ran at half its middle rate.
+    let pumped = num(pumpOff) ? Math.min(pumpOff, end) : end;
+    if (!num(pumpOff) && num(drop) && end > drop + 2) {
+      const mid = median(between(t, q, drop, end).map(p => p.q));
+      for (let i = t.length - 1; i >= 0 && mid > 0; i--) if (t[i] > drop && t[i] <= end && q[i] !== null && q[i] >= mid / 2) { pumped = t[i]; break; }
+    }
     const run = num(drop) && pumped > drop ? pumped - drop : null;
     const active = run ? between(t, q, drop, pumped) : [];
     const third = k => run ? between(t, q, drop + run * k / 3, drop + run * (k + 1) / 3).map(p => p.q) : [];
@@ -213,8 +218,8 @@ const Metrics = (() => {
     return m;
   }
 
-  // Curves to lay shots over each other: flow against weight, against time from the pump start,
-  // and weight as a share of the final yield.
+  // Curves to lay shots over each other: flow against weight; [weight, flow] at each time from the pump
+  // start; and [time, flow] when the cup reached each 2% of the final yield.
   function aligned(csv, info, mode) {
     const {t: t0, w} = typeof csv === 'string' ? parseCsv(csv) : csv;
     const zero = info.pump_on_src > 0 && num(info.pump_on) ? info.pump_on : 0;
@@ -228,7 +233,11 @@ const Metrics = (() => {
         out.push([g, round(q[i])]);
       }
     } else if (mode === 'share') {
-      for (let p = 0.02; p <= 1.0001 && info.yield > 0; p += 0.02) out.push([round(p), round(timeTo(t, w, p * info.yield), 1)]);
+      const from = num(info.drop) ? info.drop - zero - 0.3 : -Infinity;
+      for (let p = 0.02; p <= 1.0001 && info.yield > 0; p += 0.02) {
+        const s = timeTo(t, w, p * info.yield, from), i = s === null ? -1 : t.findIndex(x => x >= s);
+        out.push([round(p), round(s, 1), i < 0 ? null : round(q[i])]);
+      }
     } else {
       for (let i = 0; i < t.length; i += 5) if (t[i] >= 0) out.push([round(t[i], 1), w[i], round(q[i])]);
     }

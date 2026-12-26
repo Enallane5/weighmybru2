@@ -21,13 +21,15 @@ const Dialin = (() => {
     const ta = a.note.target ?? a.m.target, tb = b.note.target ?? b.m.target;
     if (num(ta) && num(tb) && Math.abs(ta - tb) > Math.max(2, 0.05 * ta)) why.push('target');
     if ((a.note.tempC ?? null) !== (b.note.tempC ?? null)) why.push('temperature');
+    if (num(a.note.age) && num(b.note.age) && Math.abs(a.note.age - b.note.age) > 10) why.push('bean age');
     return {ok: !why.length, why};
   }
 
-  // Flow against share of the yield, in 2% steps, scaled by the shot's own median flow.
+  // Flow against share of the yield, in 2% steps ([share, time, flow] from Metrics.aligned 'share'),
+  // scaled by the shot's own median flow.
   function shape(curve, m) {
     if (!curve || !curve.length || !num(m.median_flow) || m.median_flow <= 0) return null;
-    return curve.map(p => p.q / m.median_flow);
+    return curve.map(p => num(p[2]) ? p[2] / m.median_flow : null);
   }
   function curveGap(a, b) {
     if (!a || !b) return null;

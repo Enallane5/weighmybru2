@@ -73,11 +73,21 @@ m = M.compute(shot({noise: 0.1}), info());
 near('noisy: median flow', m.median_flow, 2, 0.15);
 near('noisy: time to 20 g', m.to_grams[20], 16, 0.25);
 
+// Pump stop unknown and the flow tapering for 3 s before it ends: the taper is not the main flow.
+{
+  const taper = shot({flow: s => s < 21 ? 2 : Math.max(0, 2 - (s - 21) * 0.67), off: 24, drip: 0});
+  const u = M.compute(taper, info({pump_off_src: 0, pump_off: null, pump_off_w: null, flow_end: 24.5}));
+  near('late flow without a known pump stop', u.late_flow, 2, 0.15);
+  near('no dip from the taper', u.deviations.length, 0, 0);
+  near('no drip without a known pump stop', u.drip, null);
+}
+
 // Aligned curves.
 const byWeight = M.aligned(shot(), info(), 'weight');
 near('weight-aligned flow at 20 g', byWeight[19][1], 2, 0.1);
 const share = M.aligned(shot(), info(), 'share');
 near('half the yield', share[24][1], 6 + 37 * 0.5 / 2, 0.15);
+near('flow at half the yield', share[24][2], 2, 0.1);
 
 console.log(failed ? `${failed} failed` : 'metrics: all passed');
 process.exit(failed ? 1 : 0);

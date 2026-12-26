@@ -15,7 +15,7 @@ const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.
 
 const ENCORE = Companion.PRESETS.grinders[0];
 const note = o => ({coffee: 'c1', grinder: 'encore-esp', machine: 'gaggia-classic', basket: '18', target: 36, ...o});
-const curve = (q = () => 2) => Array.from({length: 50}, (_, i) => ({share: i * 2, q: q(i / 50)}));
+const curve = (q = () => 2) => Array.from({length: 50}, (_, i) => [(i + 1) / 50, i, q(i / 50)]);
 let nextId = 1;
 const shot = (m, n = {}, c) => ({id: nextId++, time: nextId, m: {dose: 18, yield: 36, target: 36, median_flow: 2, ...m}, note: note(n), curve: c || curve()});
 
@@ -42,6 +42,8 @@ const shot = (m, n = {}, c) => ({id: nextId++, time: nextId, m: {dose: 18, yield
   check('a gram off is not', Dialin.compatible(a, c).why.includes('dose'));
   check('another coffee is not', Dialin.compatible(a, d).why.includes('coffee'));
   check('another target is not', Dialin.compatible(a, e).why.includes('target'));
+  check('beans two weeks older are not', Dialin.compatible(shot({}, {age: 5}), shot({}, {age: 20})).why.includes('bean age'));
+  check('a few days apart they are', Dialin.compatible(shot({}, {age: 5}), shot({}, {age: 9})).ok);
 }
 
 // Consistency on a set with a known spread.
