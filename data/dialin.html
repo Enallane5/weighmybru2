@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#151311">
+<title>WeighMyBru dial-in</title>
+<link rel="icon" href="/favicon.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="/">WeighMyBru</a>
+  <span id="state" class="muted"></span>
+</header>
+<main>
+  <section class="card">
+    <h3>Next shot</h3>
+    <div id="now" class="kv"></div>
+    <div class="row"><select id="recipe" style="flex:1"></select><button class="btn primary" id="use">Use</button></div>
+  </section>
+
+  <section class="card" id="tasteCard">
+    <h3>Taste <span id="tasteOf" class="muted" style="font-weight:400"></span></h3>
+    <div class="compass" id="compass" aria-label="Taste compass: sour to bitter across, weak to strong up">
+      <span style="left:6px;top:50%">sour</span><span style="right:6px;top:50%">bitter</span>
+      <span style="left:50%;top:4px;transform:translateX(-50%)">strong</span><span style="left:50%;bottom:4px;transform:translateX(-50%)">weak</span>
+      <i id="dot" style="left:50%;top:50%"></i>
+    </div>
+    <div class="grid2">
+      <label>Sweet <input type="range" min="0" max="5" step="1" id="sweet"></label>
+      <label>Body <input type="range" min="0" max="5" step="1" id="body"></label>
+      <label>Dry, astringent <input type="range" min="0" max="5" step="1" id="astringent"></label>
+      <label>Liked it <input type="range" min="0" max="5" step="1" id="overall"></label>
+    </div>
+    <div class="row"><button class="btn primary" id="saveTaste">Save taste</button></div>
+    <div id="advice"></div>
+  </section>
+
+  <section class="card">
+    <h3>Grind and shot time</h3>
+    <p class="muted" id="modelNote" style="font-size:13px"></p>
+    <canvas id="grindTime" class="chart"></canvas>
+    <canvas id="grindFlow" class="chart small"></canvas>
+    <div id="predictions"></div>
+  </section>
+
+  <section class="card">
+    <h3>Consistency</h3>
+    <p class="muted" style="font-size:13px">Shots with this recipe and equipment. How alike shots are, not how good they taste.</p>
+    <table class="m" id="cons"></table>
+    <canvas id="dropTrend" class="chart small"></canvas>
+    <canvas id="yieldErr" class="chart small"></canvas>
+    <canvas id="simTrend" class="chart small"></canvas>
+  </section>
+
+  <details id="kit">
+    <summary>Machines, grinders, coffees and recipes</summary>
+    <div id="kitBody"></div>
+  </details>
+</main>
+
+<dialog id="editor">
+  <form method="dialog" id="editForm">
+    <h3 id="editTitle"></h3>
+    <div id="editBody"></div>
+    <div class="row end"><button value="delete" class="danger" id="editDel">Delete</button><button value="cancel">Cancel</button><button value="ok" class="primary">Save</button></div>
+  </form>
+</dialog>
+
+<script src="/app.js"></script>
+<script src="/chart.js"></script>
+<script src="/metrics.js"></script>
+<script src="/companion.js"></script>
+<script src="/dialin.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const C = Chart.C, num = v => typeof v === 'number' && isFinite(v), D = () => Companion.data;
+let brew = {}, shots = [], tasting = null, taste = {x: 0, y: 0};
+
+Promise.all([Companion.load(), get('/api/brew').catch(() => ({}))]).then(async ([, b]) => {
+  brew = b;
+  const {live, old, list} = await Companion.ids();
+  $('state').textContent = 'reading shots…';
+  for (const id of [...live, ...old]) { try { const a = await Companion.analysed(id, list.find(s => s.id === id)); if (a) shots.push(a); } catch (_) {} }
+  $('state').textContent = '';
+  for (const s of shots) s.note.age = Companion.beanAge(Companion.find('coffees', s.note.coffee), s.time);
+  const want = +(location.hash.match(/taste-(\d+)/) || [])[1];
+  tasting = shots.find(s => s.id === want) || shots[0] || null;
+  renderAll();
+});
+const saveAll = () => Companion.save(shots.map(s => s.id)).then(() => toast('Saved'), e => toast('Not saved on the scale: ' + e));
+
+function recipeNow() { return brew.recipe > 0 ? D().recipes[brew.recipe - 1] || null : null; }
+function renderAll() { renderNow(); renderTaste(); renderModel(); renderConsistency(); renderKit(); }
+
+function renderNow() {
+  const r = recipeNow(), coffee = r && Companion.find('coffees', r.coffee);
+  $('now').innerHTML = [['Recipe', r ? esc(r.name) : 'none chosen'], ['Coffee', coffee ? esc(coffee.name) + (coffee.roastDate ? ` · roasted ${Companion.beanAge(coffee, Date.now() / 1000)} days ago` : '') : '–'],
+    ['Dose', fixed(brew.dose, 1, ' g')], ['Target', fixed(brew.target, 1, ' g')], ['Grind', num(brew.grind) && brew.grind >= 0 ? brew.grind : '–']]
+    .map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  $('recipe').innerHTML = D().recipes.length ? D().recipes.map((r, i) => `<option value="${i}" ${brew.recipe === i + 1 ? 'selected' : ''}>${esc(r.name)}</option>`).join('') : '<option value="">Add a recipe below first</option>';
+}
+$('use').onclick = () => {
+  const r = D().recipes[+$('recipe').value];
+  if (!r) return;
+  const s = Companion.scaleSettings(r), body = {recipe: s.recipe};
+  if (s.dose) { body.dose = s.dose; if (s.target) body.ratio = (s.target / s.dose).toFixed(2); } else if (s.target) body.target = s.target;
+  if (num(s.grind)) body.grind = s.grind;
+  api('/api/brew', body).then(() => get('/api/brew')).then(b => { brew = b; renderNow(); renderModel(); toast('The scale will use ' + r.name); }, e => toast('Failed: ' + e));
+};
+
+// Taste: the dot across is sour to bitter (−5 to 5), up is weak to strong (−2 to 2).
+function setDot() { $('dot').style.left = (50 + taste.x * 9) + '%'; $('dot').style.top = (50 - taste.y * 22.5) + '%'; }
+function pointer(e) {
+  const b = $('compass').getBoundingClientRect();
+  taste.x = Math.round(Math.max(-5, Math.min(5, ((e.clientX - b.left) / b.width - 0.5) / 0.09)));
+  taste.y = Math.round(Math.max(-2, Math.min(2, (0.5 - (e.clientY - b.top) / b.height) / 0.225)));
+  setDot();
+}
+$('compass').addEventListener('pointerdown', e => { $('compass').setPointerCapture(e.pointerId); pointer(e); });
+$('compass').addEventListener('pointermove', e => e.buttons && pointer(e));
+
+function renderTaste() {
+  $('tasteCard').hidden = !tasting;
+  if (!tasting) return;
+  const t = tasting.note.taste || {};
+  $('tasteOf').textContent = `shot #${tasting.id}, ${fixed(tasting.m.yield, 1, ' g')} in ${fixed(tasting.m.seconds, 0, ' s')}`;
+  taste = {x: (t.bitter || 0) - (t.sour || 0), y: t.strength || 0};
+  for (const k of ['sweet', 'body', 'astringent', 'overall']) $(k).value = num(t[k]) ? t[k] : (k === 'overall' ? 3 : 0);
+  setDot();
+  advise();
+}
+$('saveTaste').onclick = () => {
+  const t = {sour: Math.max(0, -taste.x), bitter: Math.max(0, taste.x), strength: taste.y};
+  for (const k of ['sweet', 'body', 'astringent', 'overall']) t[k] = +$(k).value;
+  tasting.note = {...tasting.note, ...Companion.note(tasting.id, {taste: t})};
+  saveAll();
+  advise();
+  renderModel();
+};
+
+function pool(now) { return shots.filter(s => s !== now && Dialin.compatible(s, now).ok); }
+function referenceFor(now) {
+  const chosen = shots.find(s => s.id === +localStorage.wmbRef);
+  if (chosen && (chosen === now || Dialin.compatible(chosen, now).ok)) return chosen;
+  return Dialin.reference([now, ...pool(now)]);
+}
+function grinderOf(s) { return Companion.find('grinders', s.note.grinder) || Companion.PRESETS.grinders[0]; }
+function modelFor(now) { const ref = referenceFor(now); return Dialin.grinderModel(shots, now, grinderOf(now), ref && ref.m.finish); }
+
+function advise() {
+  const s = tasting, t = s.note.taste;
+  if (!t) { $('advice').innerHTML = '<p class="muted">Put the dot where the shot tasted, then save.</p>'; return; }
+  const ref = referenceFor(s), model = modelFor(s);
+  const a = Dialin.advise({taste: t, shot: s, ref: ref && ref !== s ? ref : null, grinder: grinderOf(s), machine: Companion.find('machines', s.note.machine), model});
+  const ref2 = ref && ref !== s ? `Against your reference (#${ref.id}, target reached at ${fixed(ref.m.finish, 1, ' s')}) this shot got there at ${fixed(s.m.finish, 1, ' s')}.` : 'No reference shot yet: mark a favourite in History, or rate a few shots.';
+  $('advice').innerHTML = `<div class="advice"><b>${esc(a.text)}</b>${a.why ? `<br><small class="muted">${esc(a.why)}</small>` : ''}</div>
+    <p class="muted" style="font-size:13px">${ref2} One change at a time, so the next shot shows what it did.</p>
+    ${a.change === 'grind' && a.setting !== null && model.kind === 'model' ? '<button class="btn" id="plan">Note this prediction</button>' : ''}`;
+  const plan = $('plan');
+  if (plan) plan.onclick = () => {
+    (D().predictions = D().predictions || []).push({time: Math.floor(Date.now() / 1000), after: s.id, coffee: s.note.coffee, setting: model.setting, ...model.predicted});
+    saveAll();
+    renderModel();
+  };
+}
+
+function renderModel() {
+  const now = tasting || shots[0];
+  if (!now) { $('modelNote').textContent = 'No shots yet.'; return; }
+  const p = [now, ...pool(now)].filter(s => num(s.note.grind));
+  const model = modelFor(now), g = grinderOf(now);
+  $('modelNote').textContent = (model.kind === 'model'
+    ? `From ${model.shots} shots at ${model.settings} settings: setting ${model.setting} should reach the target in ${model.predicted.finish} s (90% range ${model.predicted.low}-${model.predicted.high} s). ${model.note}`
+    : model.note) + ' Only shots with the same coffee, recipe and equipment count.';
+  const pts = p.filter(s => num(s.m.finish)).map(s => [s.note.grind, s.m.finish]);
+  const series = [{name: 'shots', dotsOnly: true, color: C.weight, pts, unit: ' s', decimals: 1}];
+  const bands = [];
+  if (model.kind === 'model') {
+    const xs = pts.map(q => q[0]), lo = Math.min(...xs, model.setting) - 1, hi = Math.max(...xs, model.setting) + 1;
+    const by = new Map();
+    for (const s of p) if (num(s.m.finish)) by.set(s.note.grind, [...(by.get(s.note.grind) || []), s.m.finish]);
+    const L = Dialin.line([...by.keys()], [...by.values()].map(v => v.reduce((x, y) => x + y, 0) / v.length));
+    if (L) {
+      const line = [], band = [];
+      for (let x = lo; x <= hi + 1e-9; x += (hi - lo) / 30) { const y = L.a + L.b * x, h = 1.645 * L.band(x); line.push([x, y]); band.push([x, y - h, y + h]); }
+      series.push({name: 'fit', color: C.ref, width: 1, pts: line});
+      bands.push({pts: band, color: '#e0a95f20'});
+    }
+    series.push({name: 'next', dotsOnly: true, r: 5, color: C.ok, pts: [[model.setting, model.predicted.finish]]});
+  }
+  Chart.draw($('grindTime'), {x: {label: `grind setting (${g.finer === 'higher' ? 'higher' : 'lower'} is finer)`, name: 'grind', zero: false}, y: {label: 's to target', zero: false}, series, bands});
+  Chart.draw($('grindFlow'), {x: {label: 'grind setting', zero: false}, y: {label: 'median g/s'}, series: [{name: 'median flow', dotsOnly: true, color: C.flow, unit: ' g/s', pts: p.map(s => [s.note.grind, s.m.median_flow])}]});
+  const preds = (D().predictions || []).filter(q => q.coffee === now.note.coffee).slice(-6);
+  $('predictions').innerHTML = preds.length ? '<table class="m"><tr><td>Predicted</td><td>Got</td></tr>' + preds.map(q => {
+    const got = shots.filter(s => s.id > q.after && s.note.grind === q.setting && s.note.coffee === q.coffee).sort((a, b) => a.id - b.id)[0];
+    const inside = got && num(got.m.finish) && got.m.finish >= q.low && got.m.finish <= q.high;
+    return `<tr><td>setting ${q.setting}: ${q.low}-${q.high} s</td><td>${got ? fixed(got.m.finish, 1, ' s') + (inside ? ' (inside)' : ' (outside)') : 'not tried yet'}</td></tr>`;
+  }).join('') + '</table>' : '';
+}
+
+function renderConsistency() {
+  const now = tasting || shots[0];
+  if (!now) return;
+  const p = [now, ...pool(now)].sort((a, b) => a.id - b.id);
+  const c = Dialin.consistency(p);
+  const row = (name, f, unit) => `<tr><td>${name}</td><td>${f.n >= 2 ? `± ${fixed(f.sd, unit === ' g' ? 2 : 1, unit)} (${f.n} shots)` : 'needs 2 shots'}</td></tr>`;
+  $('cons').innerHTML = row('Dose', c.dose, ' g') + `<tr><td>Yield miss, average</td><td>${fixed(c.yield_off.mean_abs, 1, ' g')}</td></tr>` +
+    row('First drop', c.first_drop, ' s') + row('Target reached at', c.finish, ' s') +
+    `<tr><td>Flow shape difference</td><td>${c.flow_shape.n >= 2 ? fixed(c.flow_shape.mean_gap, 2) + ' (0 is identical)' : 'needs 2 shots'}</td></tr>` +
+    row('Ramp stage', c.stages.ramp, ' s') + row('Main stage', c.stages.main, ' s');
+  const ref = referenceFor(now);
+  Chart.draw($('dropTrend'), {title: 'First drop, shot by shot', x: {label: 'shot', zero: false}, y: {label: 's', zero: false},
+    series: [{name: 'first drop', dots: true, color: C.weight, unit: ' s', decimals: 1, pts: p.map(s => [s.id, s.m.first_drop])}]});
+  Chart.draw($('yieldErr'), {title: 'Yield miss against the target', x: {label: 'g off target', zero: false}, y: {label: 'shots'},
+    series: [{bars: true, color: C.flow, pts: Chart.bins(p.map(s => s.m.target_off), 0.5)}]});
+  Chart.draw($('simTrend'), {title: ref ? `Likeness to shot #${ref.id}` : 'Likeness to the reference (none chosen)', x: {label: 'shot', zero: false}, y: {label: 'of 100', min: 0, max: 100},
+    series: ref ? [{name: 'likeness', dots: true, color: C.ok, decimals: 0, pts: p.filter(s => s !== ref).map(s => [s.id, Dialin.similarity(s, ref).score])}] : []});
+}
+
+// Equipment and coffees: a form built from a list of fields.
+const FIELDS = {
+  machines: [['name', 'Name'], ['maker', 'Maker'], ['model', 'Model'], ['revision', 'Revision', 'revisions'], ['pump', 'Pump'], ['opv', 'OPV setting, bar (blank if not measured)', 'number'],
+    ['basketName', 'Basket'], ['basketG', 'Basket size, g', 'number'], ['portafilter', 'Portafilter'], ['tempC', 'Brew temperature, °C (blank if not set)', 'number'],
+    ['preinfusion', 'Pre-infusion'], ['freeFlow', 'Free flow from the group, g/s (Checks fills this in)', 'number']],
+  grinders: [['name', 'Name'], ['maker', 'Maker'], ['model', 'Model'], ['stepped', 'Stepped', 'check'], ['min', 'Finest setting', 'number'], ['max', 'Coarsest setting', 'number'],
+    ['step', 'Step', 'number'], ['units', 'Units'], ['finer', 'Finer is', ['lower', 'higher']]],
+  coffees: [['name', 'Name'], ['roaster', 'Roaster'], ['roastDate', 'Roast date', 'date'], ['level', 'Roast', ['', 'light', 'medium', 'medium-dark', 'dark']], ['notes', 'Notes']],
+  recipes: [['name', 'Name'], ['coffee', 'Coffee', 'coffees'], ['machine', 'Machine', 'machines'], ['grinder', 'Grinder', 'grinders'], ['basket', 'Basket'],
+    ['dose', 'Dose, g', 'number'], ['yield', 'Yield, g', 'number'], ['grind', 'Grind setting', 'number'], ['tempC', 'Temperature, °C', 'number'], ['notes', 'Notes']],
+};
+const TITLES = {machines: 'Machines', grinders: 'Grinders', coffees: 'Coffees', recipes: 'Recipes'};
+function renderKit() {
+  $('kitBody').innerHTML = Object.keys(FIELDS).map(list => `<h2 style="margin-top:14px">${TITLES[list]}</h2>
+    ${D()[list].map(x => `<div class="row" style="margin:6px 0"><span style="flex:1">${esc(x.name)}${list === 'recipes' && x.dose ? ` <small class="muted">${x.dose} g → ${x.yield} g${x.ratio ? ' (1:' + x.ratio + ')' : ''}</small>` : ''}</span><button class="btn" data-list="${list}" data-id="${x.id}">Edit</button></div>`).join('')}
+    <button class="btn" data-list="${list}">Add</button>`).join('');
+}
+$('kitBody').onclick = e => { const b = e.target.closest('button[data-list]'); if (b) editItem(b.dataset.list, b.dataset.id); };
+
+function editItem(list, id) {
+  const item = id ? structuredClone(Companion.find(list, id)) : {};
+  if (list === 'machines' && item.basket) { item.basketName ??= item.basket.name; item.basketG ??= item.basket.grams; }
+  $('editTitle').textContent = (id ? 'Edit ' : 'Add ') + TITLES[list].toLowerCase().slice(0, -1);
+  $('editBody').innerHTML = FIELDS[list].map(([k, label, type]) => {
+    const v = item[k] ?? '';
+    if (type === 'check') return `<label class="check"><input type="checkbox" name="${k}" ${v ? 'checked' : ''}>${label}</label>`;
+    const opts = Array.isArray(type) ? type.map(o => [o, o || '–']) : type === 'revisions' ? [['', '–'], ...(item.revisions || []).map(o => [o, o])]
+      : ['coffees', 'machines', 'grinders'].includes(type) ? [['', '–'], ...D()[type].map(o => [o.id, o.name])] : null;
+    if (opts) return `<label>${label}<select name="${k}">${opts.map(([o, t]) => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+    return `<label>${label}<input name="${k}" type="${type === 'number' ? 'number' : type === 'date' ? 'date' : 'text'}" step="any" value="${esc(v)}"></label>`;
+  }).join('');
+  $('editDel').hidden = !id;
+  const dlg = $('editor');
+  dlg.onclose = () => {
+    if (dlg.returnValue === 'delete') {
+      if (!confirm('Delete ' + item.name + '?')) return;
+      D()[list] = D()[list].filter(x => x.id !== id);
+    } else if (dlg.returnValue === 'ok') {
+      const f = $('editForm').elements;
+      for (const [k, , type] of FIELDS[list]) {
+        const el = f[k];
+        item[k] = type === 'check' ? el.checked : type === 'number' ? (el.value === '' ? null : +el.value) : el.value || (k === 'name' ? 'Unnamed' : null);
+      }
+      if (list === 'machines') { item.basket = {name: item.basketName, grams: item.basketG}; delete item.basketName; delete item.basketG; }
+      if (list === 'recipes') Companion.recipe(item); else Companion.upsert(list, item);
+    } else return;
+    saveAll();
+    renderAll();
+  };
+  dlg.showModal();
+}
+
+tabs('Dial-in');
+</script>
+</body>
+</html>
