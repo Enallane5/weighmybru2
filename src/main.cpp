@@ -23,6 +23,7 @@
 #include "SmbComms.h"
 #include "Brew.h"
 #include "ShotLog.h"
+#include "Trace.h"
 
 // Board-specific pin configuration
 uint8_t dataPin = HX711_DATA_PIN;     // HX711 Data pin
@@ -39,6 +40,7 @@ BluetoothScale bluetoothScale;
 SmbComms smbComms;
 Brew brew(scale, flowRate, smbComms);
 ShotLog shotLog;
+Trace trace;
 TouchSensor touchSensor(touchPin, &brew);
 Display oledDisplay(sdaPin, sclPin, &scale, &flowRate);
 PowerManager powerManager(sleepTouchPin, &oledDisplay);
@@ -221,7 +223,7 @@ void setup() {
 
   brew.begin();
   shotLog.begin();
-  setupWebServer(scale, flowRate, bluetoothScale, oledDisplay, batteryMonitor, smbComms, powerManager, brew, shotLog);
+  setupWebServer(scale, flowRate, bluetoothScale, oledDisplay, batteryMonitor, smbComms, powerManager, brew, shotLog, trace);
 }
 
 void loop() {
@@ -234,6 +236,9 @@ void loop() {
     flowRate.update(weight, scale.sampleTime());
     brew.onReading(weight, flowRate.getFlowRate(), scale.sampleTime());
     if (brew.recording()) shotLog.sample(brew.elapsedMs(), weight, flowRate.getFlowRate());
+    if (trace.busy())
+      trace.add(scale.sampleTime(), scale.rawCounts(), weight, flowRate.getFlowRate(), scale.jitter(), brew.status().phase,
+                brew.recording());
     powerManager.notifyWeight(weight);
     if (millis() - lastSmbUpdate >= 50) {
       smbComms.sendWeightUpdate(weight);
@@ -251,6 +256,10 @@ void loop() {
     wifiCmd = Command();
   }
   shotLog.loop();
+  if (trace.busy())
+    trace.loop(brew, {scale.sampleRate(), scale.getCalibrationFactor(), scale.getBrewingThreshold(), scale.zeroCounts(),
+                      (uint16_t)scale.getStabilityTimeout(), (uint8_t)scale.getMedianSamples(),
+                      (uint8_t)scale.getAverageSamples(), scale.gaps(), shotLog.unixNow()});
   webLoop();
   if (brew.justFinished()) shotLog.finish(brew);
   else if (brew.state() == Brew::IDLE) shotLog.discard();

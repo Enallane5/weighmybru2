@@ -26,6 +26,8 @@ public:
     }
 
     float rawGrams() const { return lastGrams; }  // the latest reading before any filtering
+    long rawCounts() const { return lastRaw; }    // the same straight from the HX711
+    long zeroCounts() const { return (long)offset; }
     uint32_t gaps() const { return gapCount; }     // readings that came late enough to have missed some
     uint32_t lastGapMs() const { return lastGap; }
     bool sensorOk() const { return isConnected && lastSampleMs && millis() - lastSampleMs < 1000; }

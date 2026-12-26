@@ -27,6 +27,10 @@ struct World {
     double vibSigma = 0.10;         // g, low-frequency pump vibration while the pump runs
     double mainsAmp = 0.3;          // g, 50 Hz pump ripple
     bool hx711Present = true;
+    // A recorded trace in place of the load cell: raw counts at seconds after replayT0.
+    std::vector<std::pair<double, long>> replay;
+    size_t replayPos = 0;
+    double replayT0 = 0;
 
     double batteryV = 3.95;
     bool batteryWired = true;       // false: nothing on the battery pin (USB only)

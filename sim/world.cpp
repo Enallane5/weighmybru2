@@ -96,7 +96,13 @@ void World::stepMs() {
     win[winPos] = force;
     winPos = (winPos + 1) % win.size();
 
-    if (t >= nextConv) {
+    if (!replay.empty()) {
+        if (replayPos < replay.size() && t >= replayT0 + replay[replayPos].first) {
+            sample = replay[replayPos++].second;
+            ready = hx711Present;
+            conversions++;
+        }
+    } else if (t >= nextConv) {
         if (kernelSps != sps) buildKernel(sps);
         double v = 0;
         for (size_t i = 0; i < kernel.size(); i++) {

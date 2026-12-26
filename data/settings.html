@@ -109,6 +109,15 @@
   <summary>Shot history</summary>
   <p class="muted"><span id="shotTotal">--</span> shots saved. The oldest is removed after 50.</p>
   <div class="row"><a class="btn" href="/api/shots.csv" download>Download CSV</a><button type="button" class="btn danger" id="clearShots">Delete all</button></div>
+  <h2>Sensor recording</h2>
+  <p class="muted">Saves every raw reading of one shot, to replay later on a computer. Off unless started here; each recording replaces the last. <span id="traceState"></span></p>
+  <div class="row">
+    <label>Up to <input id="traceSecs" type="number" min="10" max="180" value="60" style="width:5em"> s</label>
+    <button type="button" class="btn" id="traceNext">Record next shot</button>
+    <button type="button" class="btn" id="traceNow">Record now</button>
+    <button type="button" class="btn" id="traceStop" hidden>Stop</button>
+    <a class="btn" id="traceGet" href="/trace.bin" download hidden>Download</a>
+  </div>
 </details>
 
 <details id="device">
@@ -235,6 +244,24 @@ $('relayOff').onclick = () => api('/api/smb/relay/off').then(loadSmb, fail);
 submit('smbForm', f => Promise.all([api('/api/smb/setpoint', {value: f.value.value}), api('/api/smb/invert', {invert: String(f.invert.checked)})]).then(() => { toast('Saved'); loadSmb(); }, fail));
 
 $('clearShots').onclick = () => confirm('Delete every saved shot?') && api('/api/shot?all=1', null, 'DELETE').then(done('Deleted'), fail);
+
+let traceTimer;
+function loadTrace() {
+  get('/api/trace').then(t => {
+    const on = t.state !== 'off';
+    $('traceState').textContent = t.error || (t.state === 'armed' ? 'Waiting for the next shot.' :
+      t.state === 'recording' ? `Recording: ${t.samples} readings.` :
+      t.file ? `Last recording: ${(t.file / 1024).toFixed(0)} KB${t.lost ? `, ${t.lost} readings lost` : ''}.` : '');
+    $('traceStop').hidden = !on;
+    $('traceNext').hidden = $('traceNow').hidden = on;
+    $('traceGet').hidden = on || !t.file;
+  }, () => {});
+}
+$('shotsBox').ontoggle = () => { clearInterval(traceTimer); if ($('shotsBox').open) { loadTrace(); traceTimer = setInterval(loadTrace, 1500); } };
+const trace = now => api('/api/trace', {seconds: $('traceSecs').value, now: now ? '1' : '0'}).then(t => { toast(t); loadTrace(); }, fail);
+$('traceNext').onclick = () => trace(false);
+$('traceNow').onclick = () => trace(true);
+$('traceStop').onclick = () => api('/api/trace', null, 'DELETE').then(loadTrace, fail);
 
 const send = (url, file, bar) => new Promise((ok, no) => {
   const x = new XMLHttpRequest(), body = new FormData();

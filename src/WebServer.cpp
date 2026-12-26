@@ -4,6 +4,7 @@
 #include "WebServer.h"
 #include "Brew.h"
 #include "ShotLog.h"
+#include "Trace.h"
 #include "Scale.h"
 #include "WiFiManager.h"
 #include <Preferences.h>
@@ -101,6 +102,7 @@ static FlowRate* liveFlow;
 static Brew* liveBrew;
 static ShotLog* liveShots;
 static BatteryMonitor* liveBattery;
+static Trace* liveTrace;
 static BluetoothScale* liveBle;
 static SmbComms* liveSmb;
 
@@ -148,6 +150,7 @@ static void endJob() {
 static const char* refuseUpdate(bool fs, const uint8_t* data, size_t len) {
   if (liveBrew->status().state == Brew::RUNNING) return "Not during a shot";
   if (liveBattery->hasBattery() && liveBattery->isCriticalBattery()) return "Battery too low to update";
+  if (liveTrace->busy()) return "Stop the sensor recording first";
   if (fs) return len >= 16 && memcmp(data + 8, "littlefs", 8) == 0 ? nullptr : "Not a filesystem image";
   if (len < 24 || data[0] != 0xE9) return "Not a firmware file";
   if ((data[12] | data[13] << 8) != 0x0009) return "Firmware for a different chip";   // 9: ESP32-S3
@@ -239,7 +242,7 @@ void webLoop() {
  * Response: {"weight":45.23,"flowrate":2.15}
  */
 
-void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothScale, Display &display, BatteryMonitor &battery, SmbComms &smb, PowerManager &powerManager, Brew &brew, ShotLog &shots) {
+void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothScale, Display &display, BatteryMonitor &battery, SmbComms &smb, PowerManager &powerManager, Brew &brew, ShotLog &shots, Trace &trace) {
   if (!LittleFS.begin()) {
     Serial.println();
     Serial.println("=====================================");
@@ -278,6 +281,7 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   liveBrew = &brew;
   liveShots = &shots;
   liveBattery = &battery;
+  liveTrace = &trace;
   liveBle = &bluetoothScale;
   liveSmb = &smb;
   events.onConnect([](AsyncEventSourceClient* client) { sendStatus(client); });
@@ -965,6 +969,25 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     AsyncWebServerResponse *response = request->beginResponse(200, "text/csv", shots.summaryCsv());
     response->addHeader("Content-Disposition", "attachment; filename=shots.csv");
     request->send(response);
+  });
+
+  server.on("/api/trace", HTTP_GET, [&trace](AsyncWebServerRequest *request) {
+    request->send(200, "application/json", trace.statusJson());
+  });
+
+  server.on("/api/trace", HTTP_POST, [&trace](AsyncWebServerRequest *request) {
+    uint16_t secs = request->hasParam("seconds", true) ? request->getParam("seconds", true)->value().toInt() : 60;
+    bool now = request->hasParam("now", true) && request->getParam("now", true)->value() == "1";
+    if (!trace.request(secs, now)) {
+      request->send(409, "text/plain", "Already recording");
+      return;
+    }
+    request->send(200, "text/plain", now ? "Recording" : "The next shot will be recorded");
+  });
+
+  server.on("/api/trace", HTTP_DELETE, [&trace](AsyncWebServerRequest *request) {
+    trace.requestStop();
+    request->send(200, "text/plain", "Stopped");
   });
 
   // Before /api/shot, which would otherwise take this path as well.

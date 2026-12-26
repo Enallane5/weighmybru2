@@ -3,6 +3,7 @@
 #include "world.h"
 #include "adapter.h"
 #include "bench.h"
+#include "trace_file.h"
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
@@ -163,6 +164,75 @@ static ShotProfile profile(std::mt19937& rng, bool gusher = false) {
 
 // One shot's first-drop time is plainly wrong only when it is neither close nor within two and a half times
 // the band the firmware gave; how good the times are overall is first_drop_accuracy's job.
+static double jsonNum(const std::string& s, const char* key) {
+    size_t at = s.find(std::string("\"") + key + "\":");
+    if (at == std::string::npos) return NAN;
+    const char* p = s.c_str() + at + strlen(key) + 3;
+    return strncmp(p, "null", 4) == 0 ? NAN : atof(p);
+}
+
+// A recorded trace played through the firmware: the readings come from the recording, and the timer is
+// started, stopped and marked when the recording says the barista did, with a pad press so the firmware
+// knows a finger is on the platform (its weight is already in the readings). Anything the firmware
+// decided for itself it decides again.
+struct Replayed { double firstDrop = NAN, yield = NAN, seconds = NAN; int flags = 0; bool shot = false; };
+static Replayed replayTrace(const TraceFile& tf) {
+    // The recording's zero while the scale starts and tares, however long that takes.
+    auto hold = [&](double secs) {
+        W.replay.clear();
+        for (double s = 0; s < secs; s += 1.0 / tf.h.sps) W.replay.push_back({s, tf.h.offset});
+        W.replayPos = 0;
+        W.replayT0 = W.t;
+    };
+    W.cup = W.liquid = W.extra = 0;
+    W.machineSwitch = false;
+    hold(120);
+    boot();
+    int code;
+    std::string reply;
+    char body[64];
+    snprintf(body, sizeof body, "calibrationfactor=%.4f", tf.h.calFactor);
+    fw_web("POST", "/api/set-calibrationfactor", body, code, reply);
+    run(1);
+    const double lead = 2.0;
+    hold(lead);
+    for (const auto& s : tf.samples) W.replay.push_back({lead + s.ms / 1000.0, s.raw});
+    std::vector<std::pair<double, int>> acts;   // 1 start, 2 stop, 3 pump on, 4 pump off
+    double shot0 = W.replayT0 + lead + tf.h.shotStartMs / 1000.0;
+    for (const auto& e : tf.events) {
+        double at = shot0 + e.ms / 1000.0;
+        if (e.type == 1 && e.source == 1) acts.push_back({at, 1});
+        if (e.type == 7 && e.source == 1) acts.push_back({at, 2});
+        if (e.type == 2 && e.source == 2) acts.push_back({at, 3});
+        if (e.type == 6 && e.source == 2) acts.push_back({at, 4});
+    }
+    int before = fw_shot_count();
+    double end = W.replayT0 + W.replay.back().first;
+    size_t next = 0;
+    Replayed out;
+    hook = [&]() {
+        while (next < acts.size() && W.t >= acts[next].first) {
+            int a = acts[next++].second;
+            if (a == 1 || a == 2) tap(PAD_TIMER);
+            if (a == 3 || a == 4) fw_mark_pump(a == 3);
+        }
+        if (fw_phase() > 0) out.flags = fw_flags();
+    };
+    runUntil([&]() { return W.t >= end; }, end - W.t + 1);
+    run(1);
+    hook = nullptr;
+    W.replay.clear();
+    out.shot = fw_shot_count() > before;
+    if (out.shot) {   // as saved, the same way the recorded shot's figures are read
+        std::string list;
+        fw_web("GET", "/api/shots", "", code, list);
+        out.yield = jsonNum(list, "yield");
+        out.firstDrop = jsonNum(list, "first_drop");
+        out.seconds = jsonNum(list, "seconds");
+    }
+    return out;
+}
+
 static bool dropOk(double err, double limit, double reported) {
     if (std::isnan(err)) return false;
     return std::fabs(err) < limit || (reported <= 0.8 && std::fabs(err) <= 2.5 * reported);
@@ -832,6 +902,76 @@ static std::map<std::string, Test> tests() {
         }
         r.m["served"] = served;
         r.check(served == 8, "a saved shot's details were not served");
+    };
+
+    // A shot recorded on the scale, then played back through a freshly started firmware, comes out the same.
+    T["trace_roundtrip"] = [](Result& r) {
+        boot();
+        cupAndTare();
+        int code;
+        std::string reply;
+        fw_web("POST", "/api/trace", "seconds=90", code, reply);
+        r.check(code == 200, "a trace could not be armed");
+        fw_web("POST", "/api/trace", "seconds=90", code, reply);
+        r.check(code == 409, "a second trace was armed over the first");
+        run(3);
+        std::mt19937 rng(W.rng());
+        pullShot(profile(rng), PRESS, BY_CUE, 36);
+        W.cup = 0;
+        W.liquid = 0;
+        run(5);
+        std::string list, status;
+        fw_web("GET", "/api/shots", "", code, list);
+        fw_web("GET", "/api/trace", "", code, status);
+        double yield0 = jsonNum(list, "yield"), drop0 = jsonNum(list, "first_drop");
+        std::string root = getenv("SIM_FS") ? getenv("SIM_FS") : "sim_fs";
+        TraceFile tf;
+        bool read = tf.read(root + "/trace.bin");
+        r.check(status.find("\"off\"") != std::string::npos && read, "no trace was saved after the shot");
+        if (!read) return;
+        double secs = tf.samples.empty() ? 0 : tf.samples.back().ms / 1000.0;
+        // During the shot, where the platform is still, the filtered weight and the raw reading agree; while it
+        // moves the filter lags, and once the cup is off the scale zeros again.
+        int off = 0;
+        auto grams = [&](size_t i) { return (tf.samples[i].raw - tf.h.offset) / tf.h.calFactor; };
+        for (size_t i = 8; i < tf.samples.size(); i++)
+            off += (tf.samples[i].flags & 1) && std::fabs(grams(i) - grams(i - 8)) < 0.3 &&
+                   std::fabs(grams(i) - tf.samples[i].w100 / 100.0) > 0.3;
+        r.m["samples"] = tf.samples.size();
+        r.m["seconds"] = secs;
+        r.m["events"] = tf.events.size();
+        r.m["lost"] = tf.h.lost;
+        r.check(tf.h.samples == tf.samples.size() && tf.h.lost == 0, "the trace lost readings");
+        r.check(std::fabs(tf.samples.size() / secs - tf.h.sps) < 0.1 * tf.h.sps, "the trace does not hold every reading");
+        r.check(tf.h.shotStartMs > 0 && tf.events.size() >= 5, "the trace misses the shot's start or events");
+        r.m["off_from_raw"] = off;
+        r.check(off < 0.01 * tf.samples.size(), "the recorded weights do not follow the raw readings");
+        Replayed p = replayTrace(tf);
+        r.m["yield"] = yield0;
+        r.m["replay_yield"] = p.yield;
+        r.m["first_drop"] = drop0;
+        r.m["replay_first_drop"] = p.firstDrop;
+        r.check(p.shot && std::fabs(p.yield - yield0) < 0.3, "the replayed shot weighs differently");
+        r.check(std::fabs(p.firstDrop - drop0) < 0.3, "the replayed shot finds its first drop elsewhere");
+    };
+
+    // Plays the trace named by SIM_REPLAY through the firmware (sim/replay.py).
+    T["replay"] = [](Result& r) {
+        TraceFile tf;
+        const char* path = getenv("SIM_REPLAY");
+        bool read = path && tf.read(path);
+        r.check(read, "SIM_REPLAY does not name a readable trace");
+        if (!read) return;
+        W.sps = tf.h.sps > 40 ? 80 : 10;
+        Replayed p = replayTrace(tf);
+        r.m["samples"] = tf.samples.size();
+        r.m["sps"] = tf.h.sps;
+        r.m["yield"] = p.yield;
+        r.m["first_drop"] = p.firstDrop;
+        r.m["flags"] = p.flags;
+        for (const auto& e : tf.events)
+            if (e.type == 3) r.m["recorded_first_drop"] = e.ms / 1000.0;
+        r.check(p.shot, "the replay made no shot");
     };
 
     T["battery_reading"] = [](Result& r) {
@@ -1852,7 +1992,7 @@ int main(int argc, char** argv) {
         return live(nvs, smb);
     }
     auto T = tests();
-    if (name == "list") { for (auto& t : T) printf("%s\n", t.first.c_str()); return 0; }
+    if (name == "list") { for (auto& t : T) if (t.first != "replay") printf("%s\n", t.first.c_str()); return 0; }  // replay needs a file
     if (!T.count(name)) { fprintf(stderr, "unknown test %s\n", name.c_str()); return 2; }
     W.reset(seed);
     W.sps = sps;
