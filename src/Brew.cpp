@@ -68,10 +68,8 @@ void Brew::loadLearning() {
     char k[8];
     leadKey(k, machine);
     StopLearner::Store s;
-    if (p.getBytesLength(k) == sizeof s) {
-        p.getBytes(k, &s, sizeof s);
-        learner.load(&s, sizeof s);
-    }
+    size_t len = p.getBytesLength(k);
+    if (len && len <= sizeof s && p.getBytes(k, &s, len) == len) learner.load(&s, len);
     p.end();
     // Before this firmware only one value was kept; it still counts for the first machine.
     if (learner.count()) lag = learner.estimate(lag);
