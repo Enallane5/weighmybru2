@@ -971,6 +971,15 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     request->send(response);
   });
 
+  // Before /api/trace, which would otherwise take this path as well.
+  server.on("/api/trace/file", HTTP_GET, [&trace](AsyncWebServerRequest *request) {
+    if (trace.busy() || !LittleFS.exists(Trace::PATH)) {
+      request->send(404, "text/plain", "No recording");
+      return;
+    }
+    request->send(LittleFS, Trace::PATH, "application/octet-stream", true);
+  });
+
   server.on("/api/trace", HTTP_GET, [&trace](AsyncWebServerRequest *request) {
     request->send(200, "application/json", trace.statusJson());
   });

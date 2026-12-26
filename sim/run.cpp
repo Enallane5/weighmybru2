@@ -914,6 +914,9 @@ static std::map<std::string, Test> tests() {
         r.check(code == 200, "a trace could not be armed");
         fw_web("POST", "/api/trace", "seconds=90", code, reply);
         r.check(code == 409, "a second trace was armed over the first");
+        std::string file;
+        fw_web("GET", "/api/trace/file", "", code, file);
+        r.check(code == 404, "a recording still under way was offered for download");
         run(3);
         std::mt19937 rng(W.rng());
         pullShot(profile(rng), PRESS, BY_CUE, 36);
@@ -928,6 +931,8 @@ static std::map<std::string, Test> tests() {
         TraceFile tf;
         bool read = tf.read(root + "/trace.bin");
         r.check(status.find("\"off\"") != std::string::npos && read, "no trace was saved after the shot");
+        fw_web("GET", "/api/trace/file", "", code, file);
+        r.check(code == 200 && file == "/trace.bin", "the saved trace is not offered for download");
         if (!read) return;
         double secs = tf.samples.empty() ? 0 : tf.samples.back().ms / 1000.0;
         // During the shot, where the platform is still, the filtered weight and the raw reading agree; while it

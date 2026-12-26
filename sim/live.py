@@ -167,6 +167,10 @@ class ScaleHandler(BaseHTTPRequestHandler):
         if not r["handled"]:
             return self.file(url.path)
         if r["file"]:
+            saved = (self.sim.fs / r["body"].lstrip("/")).resolve()   # a file the firmware wrote
+            if self.sim.fs.resolve() in saved.parents and saved.is_file():
+                return self.reply(200, saved.read_bytes(), "application/octet-stream",
+                                  [("Content-Disposition", f"attachment; filename={saved.name}")])
             return self.file(r["body"])
         self.reply(r["code"], r["body"].encode(), r["type"] or "text/plain", r["headers"].items())
 
