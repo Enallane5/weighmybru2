@@ -42,7 +42,7 @@ public:
     uint32_t elapsedMs() const;
     float seconds() const { return elapsedMs() / 1000.0f; }
     float averageFlow() const;
-    float firstDropSeconds() const;     // NAN unless a manual start has seen its first drops
+    float firstDropSeconds() const;     // NAN unless a start with the pump has seen its first drops
     bool manualStart() const { return manual; }
     bool justFinished();                // true once per shot, when it is final
 
@@ -59,6 +59,8 @@ public:
     bool autoStart() const { return autoOn; }
     bool autoTare() const { return autoTareOn; }
     bool zeroTracking() const { return zeroTrackOn; }
+    bool pumpStart() const { return vibOn; }
+    float pumpLevel() const { return vibLevel; }
     float dosingCup() const { return dosingCupG; }
     void setDose(float g);
     void setRatio(float r);
@@ -66,6 +68,8 @@ public:
     void setAutoStart(bool on);
     void setAutoTare(bool on);
     void setZeroTracking(bool on);
+    void setPumpStart(bool on);
+    void setPumpLevel(float g);
     void forgetDosingCup();
     void resetLearning();
 
@@ -95,6 +99,10 @@ private:
     float minSinceTare = 0;
     bool containerTared = false;
     bool autoOn = true;
+    // Start on the pump's vibration through the counter: off unless asked for, level in g rms.
+    bool vibOn = false, vibStarted = false;
+    float vibLevel = 0.03f;
+    uint32_t vibSince = 0;
 
     // What sits on the platform, counting what tares took off; empty means nothing is on it.
     float taredG = 0;

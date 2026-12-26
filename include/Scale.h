@@ -16,6 +16,9 @@ public:
     uint32_t sampleTime() const { return lastSampleMs; }
     float sampleRate() const { return intervalMs > 0 ? 1000.0f / intervalMs : 0; }
     bool fastRate() const { return intervalMs > 0 && intervalMs < 40; }
+    float jitter() const { return sqrtf(jitterSq); }  // g rms of the unfiltered readings, about the last half second
+    float shake() const { return sqrtf(shakeSq); }    // the same with each reading capped at twice the shake level
+    void setShakeLevel(float g) { shakeLevel = g; }
     // How far the readings trail the platform: the HX711's own filter plus ours.
     uint32_t latencyMs() const {
         int n = currentFilterState == BREWING ? scaled(medianSamples) : scaled(averageSamples);
@@ -67,6 +70,8 @@ private:
     long lastRaw = 0;
     uint32_t lastSampleMs = 0;
     float intervalMs = 0;
+    float prevG[2] = {NAN, NAN};
+    float jitterSq = 0, shakeSq = 0, shakeLevel = 0.03f;
 
     static const int MAX_SAMPLES = 16;
     float readings[MAX_SAMPLES];

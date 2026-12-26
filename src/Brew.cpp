@@ -22,8 +22,11 @@ void Brew::begin() {
         autoTareOn = p.getBool("autotare", true);
         zeroTrackOn = p.getBool("zerotrack", true);
         dosingCupG = p.getFloat("dosecup", 0);
+        vibOn = p.getBool("vib", false);
+        vibLevel = p.getFloat("viblevel", 0.03f);
         p.end();
     }
+    scale.setShakeLevel(vibLevel);
 }
 
 void Brew::save() {
@@ -37,6 +40,8 @@ void Brew::save() {
     p.putBool("autotare", autoTareOn);
     p.putBool("zerotrack", zeroTrackOn);
     p.putFloat("dosecup", dosingCupG);
+    p.putBool("vib", vibOn);
+    p.putFloat("viblevel", vibLevel);
     p.end();
 }
 
@@ -161,6 +166,19 @@ void Brew::onReading(float w, float q, uint32_t ms) {
     switch (st) {
     case IDLE:
         trackOnset(w, q, ms);
+        // A tared cup sitting still, and the platform shaking past the level for 2 s.
+        if (vibOn && !dosing && !empty && fabsf(w) < 0.5f && ms - tareMs > 2000 && ms - settleMs > 1000) {
+            float j = scale.shake();
+            if (j > vibLevel && !vibSince) vibSince = ms;
+            else if (j < 0.7f * vibLevel) vibSince = 0;
+            if (vibSince && ms - vibSince >= 2000) {
+                start(false, vibSince, true);
+                vibStarted = true;
+                break;
+            }
+        } else {
+            vibSince = 0;
+        }
         if (autoOn && !dosing && cross2 && q >= 0.4f && ms - tareMs > 1500) {
             start(false, onset(), false);
             dropMs = startMs;
@@ -171,6 +189,10 @@ void Brew::onReading(float w, float q, uint32_t ms) {
         if (!dropMs) {
             trackOnset(w, q, ms);
             if (cross2) dropMs = max(onset(), startMs);
+            if (!dropMs && vibStarted && ms - startMs > 20000) {
+                reset();  // shaken by something other than the pump
+                break;
+            }
         }
         peakFlow = max(peakFlow, q);
         float goal = target();
@@ -229,6 +251,8 @@ void Brew::start(bool pump, uint32_t at, bool byHand) {
     finalG = 0;
     cross1 = cross2 = 0;
     baseSet = false;
+    vibStarted = false;
+    vibSince = 0;
     if (pump) smb.sendRelayOn();
 }
 
@@ -264,7 +288,8 @@ void Brew::reset() {
     if (st == RUNNING) smb.sendRelayOff();
     if (st == DONE) finalize();
     st = IDLE;
-    manual = false;
+    manual = vibStarted = false;
+    vibSince = 0;
     cueOn = false;
     startMs = endMs = dropMs = quietSince = 0;
     cross1 = cross2 = 0;
@@ -337,6 +362,17 @@ void Brew::setTarget(float g) {
 
 void Brew::setAutoStart(bool on) {
     autoOn = on;
+    save();
+}
+
+void Brew::setPumpStart(bool on) {
+    vibOn = on;
+    save();
+}
+
+void Brew::setPumpLevel(float g) {
+    vibLevel = constrain(g, 0.002f, 1.0f);
+    scale.setShakeLevel(vibLevel);
     save();
 }
 

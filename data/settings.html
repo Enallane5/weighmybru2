@@ -19,6 +19,8 @@
   <summary>Brewing</summary>
   <form id="brewForm">
     <label class="check"><input type="checkbox" name="auto_start">Start the timer on the first drops</label>
+    <label class="check"><input type="checkbox" name="pump_start">Start the timer when the pump starts shaking the counter</label>
+    <label>Shaking that means the pump is on (mg, see Jitter under Scale) <input name="pump_level" type="number" step="1" min="2" max="1000"></label>
     <label class="check"><input type="checkbox" name="auto_tare">Tare by itself when a cup goes on the empty scale</label>
     <label class="check"><input type="checkbox" name="zero_track">Keep the empty scale at zero (corrects slow drift)</label>
     <label class="check"><input type="checkbox" id="sound">Beep and buzz on this phone at Stop now</label>
@@ -36,7 +38,7 @@
 
 <details id="scale">
   <summary>Scale and calibration</summary>
-  <div class="kv"><span>Weight</span><span id="calWeight">--</span><span>Factor</span><span id="factor">--</span><span>HX711</span><span id="hx">--</span></div>
+  <div class="kv"><span>Weight</span><span id="calWeight">--</span><span>Factor</span><span id="factor">--</span><span>HX711</span><span id="hx">--</span><span>Jitter</span><span id="jit">--</span></div>
   <ol class="muted">
     <li>Empty the scale and tap Tare.</li>
     <li>Put on a known weight, enter it and tap Calibrate. Keep it still for a few seconds.</li>
@@ -132,12 +134,12 @@ const submit = (id, fn) => $(id).onsubmit = e => { e.preventDefault(); fn(e.targ
 const done = msg => t => toast(msg || t);
 const fail = e => toast('Failed: ' + e);
 
-stream({ live(d) { $('weightNow').textContent = (d.weight ?? 0).toFixed(1) + ' g'; $('calWeight').textContent = (d.weight ?? 0).toFixed(2) + ' g'; },
+stream({ live(d) { $('weightNow').textContent = (d.weight ?? 0).toFixed(1) + ' g'; $('calWeight').textContent = (d.weight ?? 0).toFixed(2) + ' g'; $('jit').textContent = d.jitter == null ? '--' : (d.jitter * 1000).toFixed(0) + ' mg'; },
          status(s) { $('shotTotal').textContent = s.shots; } });
 
 function loadBrew() {
   get('/api/brew').then(b => {
-    fill($('brewForm'), {auto_start: b.auto_start, auto_tare: b.auto_tare, zero_track: b.zero_track, ratio: b.ratio, target: b.target_set, dose: b.dose});
+    fill($('brewForm'), {auto_start: b.auto_start, auto_tare: b.auto_tare, zero_track: b.zero_track, pump_start: b.pump_start, pump_level: Math.round(b.pump_level * 1000), ratio: b.ratio, target: b.target_set, dose: b.dose});
     $('lag').textContent = b.lag.toFixed(1) + ' s of flow';
     $('dosingCup').textContent = b.dosing_cup ? b.dosing_cup.toFixed(1) + ' g: set it down with beans in and the dose saves itself' : 'learned from the next dose you weigh';
   });

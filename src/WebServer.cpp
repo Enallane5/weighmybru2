@@ -151,6 +151,7 @@ void webLoop() {
   num(p, end, "ratio", liveBrew->ratio(), 2);
   num(p, end, "first_drop", liveBrew->firstDropSeconds(), 1);
   num(p, end, "avg_flow", liveBrew->averageFlow() > 0 ? liveBrew->averageFlow() : NAN, 2);
+  num(p, end, "jitter", liveScale->jitter(), 3);
   if (p < end) snprintf(p, end - p, ",\"cue\":%s,\"manual\":%s,\"overload\":%s}", liveBrew->cue() ? "true" : "false",
                         liveBrew->manualStart() ? "true" : "false", liveScale->overloaded() ? "true" : "false");
   events.send(json, "live");
@@ -824,13 +825,14 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
   server.serveStatic("/", LittleFS, "/").setDefaultFile("index.html").setCacheControl("no-cache");
 
   server.on("/api/brew", HTTP_GET, [&brew](AsyncWebServerRequest *request) {
-    char json[280];
+    char json[340];
     snprintf(json, sizeof json,
              "{\"dose\":%.1f,\"ratio\":%.2f,\"target\":%.1f,\"target_set\":%.1f,\"auto_start\":%s,\"lag\":%.2f,"
-             "\"auto_tare\":%s,\"zero_track\":%s,\"dosing_cup\":%.1f}",
+             "\"auto_tare\":%s,\"zero_track\":%s,\"dosing_cup\":%.1f,\"pump_start\":%s,\"pump_level\":%.3f}",
              brew.dose(), brew.ratioSetting(), brew.target(), brew.targetSetting(),
              brew.autoStart() ? "true" : "false", brew.lagSeconds(), brew.autoTare() ? "true" : "false",
-             brew.zeroTracking() ? "true" : "false", brew.dosingCup());
+             brew.zeroTracking() ? "true" : "false", brew.dosingCup(), brew.pumpStart() ? "true" : "false",
+             brew.pumpLevel());
     request->send(200, "application/json", json);
   });
 
@@ -852,6 +854,9 @@ void setupWebServer(Scale &scale, FlowRate &flowRate, BluetoothScale &bluetoothS
     if (request->hasParam("zero_track", true))
       brew.setZeroTracking(request->getParam("zero_track", true)->value() == "true");
     if (request->hasParam("forget_dosing_cup", true)) brew.forgetDosingCup();
+    if (request->hasParam("pump_start", true))
+      brew.setPumpStart(request->getParam("pump_start", true)->value() == "true");
+    if (num("pump_level", v)) brew.setPumpLevel(v / 1000);
     if (num("hold_auto_tare", v)) brew.holdAutoTare((uint32_t)constrain(v, 0.0f, 120.0f) * 1000);
     request->send(200, "text/plain", "OK");
   });

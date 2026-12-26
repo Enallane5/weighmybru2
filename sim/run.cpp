@@ -860,6 +860,88 @@ static std::map<std::string, Test> tests() {
         r.check(r.m["error"] > -0.1 && r.m["error"] < 1.0, "a tare during the pour settles on a moving reading when the load cell is wired backwards");
     };
 
+    // Pump start from vibration. Off by default; set up the way a user would, from the jitter
+    // read with the pump off and on. When the two are too close it must at least never misfire.
+    T["pump_start"] = [](Result& r) {
+        pairSmb();
+        boot();
+        W.smbPresent = false;
+        cupAndTare();
+        double idle = 0, pumping = 0;
+        int ni = 0, np = 0;
+        hook = [&]() { idle += fw_jitter(); ni++; };
+        run(20);
+        idle /= ni;
+        r.m["idle_jitter_mg"] = idle * 1000;
+
+        std::mt19937 rng(11);
+        ShotProfile p = profile(rng);
+        p.fill = 7;
+        W.shot = p;
+        W.machineSwitch = true;
+        double started = NAN;
+        hook = [&]() {
+            if (W.pumpOn() && W.firstDrop < 0 && W.t - W.pumpStart > 1) { pumping += fw_jitter(); np++; }
+            if (std::isnan(started) && fw_timer_running()) started = W.t - fw_timer();
+        };
+        runUntil([]() { return W.liquid > 30; }, 60);
+        W.machineSwitch = false;
+        run(9);
+        hook = nullptr;
+        pumping /= np;
+        r.m["pump_jitter_mg"] = pumping * 1000;
+        r.check(started > W.pumpStart + 3, "timer started with the pump while the setting was off");
+        fw_ble_reset();
+        run(2);
+
+        double level = (idle + pumping) / 2;
+        bool apart = pumping > 2 * idle;
+        r.m["separable"] = apart;
+        if (!apart) level = pumping * 1.2;
+        int code;
+        std::string reply;
+        std::string body = "pump_start=true&pump_level=" + std::to_string((int)std::lround(level * 1000));
+        fw_web("POST", "/api/brew", body.c_str(), code, reply);
+
+        bool misfire = false;
+        hook = [&]() { misfire = misfire || fw_timer_running(); };
+        W.cup = 300;
+        run(1);
+        W.cup = 95;
+        run(6);
+        cupAndTare();
+        double t0 = W.t;
+        hook = [&]() {
+            double s = W.t - t0;
+            W.extra = s > 2 && s < 2.4 ? 0.3 * std::sin(s * 60) : 0;
+            misfire = misfire || fw_timer_running();
+        };
+        run(20);
+        hook = nullptr;
+        W.extra = 0;
+        r.m["misfire"] = misfire;
+        r.check(!misfire, "a cup set down, a tare or a knock started the timer");
+        if (misfire) fw_ble_reset();
+        if (!apart) return;
+
+        cupAndTare();
+        W.shot = p;
+        W.machineSwitch = true;
+        started = NAN;
+        hook = [&]() { if (std::isnan(started) && fw_timer_running()) started = W.t - fw_timer(); };
+        runUntil([]() { return W.liquid > 30; }, 60);
+        W.machineSwitch = false;
+        run(9);
+        hook = nullptr;
+        r.m["start_error_s"] = started - W.pumpStart;
+        r.m["first_drop_error_s"] = fw_first_drop() - (W.firstDrop - W.pumpStart);
+        r.m["relay_on_packets"] = countRx(0x10);
+        // The simulated pump shakes at random, so some shots stand out from idle late.
+        r.check(started > W.pumpStart - 0.5 && started < std::min(W.pumpStart + 3, W.firstDrop), "timer did not start with the pump");
+        r.check(!std::isnan(fw_first_drop()), "time to first drops not recorded");
+        r.check(countRx(0x10) == 0, "vibration start sent RELAY_ON");
+    };
+
     T["dose"] = [](Result& r) {
         boot();
         W.cup = 40;

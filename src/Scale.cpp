@@ -67,7 +67,18 @@ bool Scale::update() {
 
     if (tareLeft > 0) stepTare(raw);
     if (calLeft > 0) stepCalibration(raw);
-    filter(toGrams(raw), now);
+    float g = toGrams(raw);
+    // Second difference: steady flow cancels, and white noise of rms s gives 6 s^2.
+    float d2 = g - 2 * prevG[0] + prevG[1];
+    if (fabsf(d2) < 2.0f) {
+        float a = min(1.0f, 2 * intervalMs / 1000.0f), e = d2 * d2 / 6;
+        jitterSq += (e - jitterSq) * a;
+        // Capped so a knock fades within a second instead of reading as a running pump.
+        shakeSq += (min(e, 4 * shakeLevel * shakeLevel) - shakeSq) * a;
+    }
+    prevG[1] = prevG[0];
+    prevG[0] = g;
+    filter(g, now);
     return true;
 }
 
@@ -135,6 +146,8 @@ void Scale::stepCalibration(long raw) {
 
 void Scale::shiftReadings(float grams) {
     for (int i = 0; i < MAX_SAMPLES; i++) readings[i] += grams;
+    prevG[0] += grams;
+    prevG[1] += grams;
     currentWeight += grams;
     if (flowRatePtr) flowRatePtr->shift(grams);
 }

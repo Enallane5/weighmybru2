@@ -28,6 +28,7 @@ float fw_dose() { return brew.dose() > 0 ? brew.dose() : NAN; }
 float fw_target() { return brew.target(); }
 float fw_ratio() { return brew.ratio(); }
 bool fw_cue() { return brew.cue(); }
+float fw_jitter() { return scale.jitter(); }
 double fw_first_drop() { return brew.firstDropSeconds(); }
 int fw_shot_count() { return shotLog.count(); }
 bool fw_summary() { return brew.state() == Brew::DONE; }

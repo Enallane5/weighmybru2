@@ -17,6 +17,7 @@ float fw_dose();
 float fw_target();
 float fw_ratio();
 bool fw_cue();
+float fw_jitter();
 double fw_first_drop();
 int fw_shot_count();
 bool fw_summary();
